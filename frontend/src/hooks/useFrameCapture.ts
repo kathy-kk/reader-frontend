@@ -10,9 +10,13 @@ interface UseFrameCaptureOptions {
   /** Downscale target width before sending — 800px is enough for OCR. */
   maxWidth?: number;
   /**
-   * Minimum Laplacian variance to consider a frame "in focus". Tune this
-   * against real captures: log sharpness alongside whether Textract found
-   * text, and pick the cutoff from that data rather than guessing.
+   * Minimum Laplacian variance to consider a frame "in focus". The live
+   * value is shown in CaptureStatusHint precisely so this can be tuned
+   * against real captures instead of guessed — watch the number, note what
+   * it reads for text you can and can't actually read back, and adjust.
+   * 150 is a stricter starting point than the original untested guess of
+   * 40, which was letting visibly blurry frames (e.g. curved/angled page
+   * edges) through.
    */
   focusThreshold?: number;
   onFrame: (base64Jpeg: string) => void;
@@ -28,7 +32,7 @@ export function useFrameCapture({
   enabled,
   intervalMs = 1500,
   maxWidth = 800,
-  focusThreshold = 40,
+  focusThreshold = 150,
   onFrame,
 }: UseFrameCaptureOptions) {
   const [lastSharpness, setLastSharpness] = useState<number | null>(null);
@@ -55,7 +59,17 @@ export function useFrameCapture({
       setIsFocused(focused);
       if (!focused) return; // too blurry — skip sending this frame
 
-      onFrameRef.current(frameToJpegBase64(frame.canvas));
+      // May re-capture at a smaller resolution than `frame` if quality
+      // stepping alone can't fit the budget — see frameToJpegBase64.
+      const encoded = frameToJpegBase64(video);
+      if (!encoded.withinBudget) {
+        console.warn('[useFrameCapture] frame too large even at smallest size/quality tried, skipping', {
+          bytes: encoded.bytes,
+        });
+        return;
+      }
+
+      onFrameRef.current(encoded.base64);
     };
 
     const id = window.setInterval(tick, intervalMs);

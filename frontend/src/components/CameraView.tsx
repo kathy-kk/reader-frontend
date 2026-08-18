@@ -4,14 +4,18 @@ interface CameraViewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   isFocused: boolean;
   active: boolean;
+  /** Stop updating the canvas from the live feed — leaves the last drawn frame on screen. */
+  frozen: boolean;
 }
 
 /**
  * Renders the live camera feed onto a <canvas> (rather than a plain <video>)
- * so a focus guide / status overlay can be drawn directly on top of the
- * frame using the same 2D context.
+ * so a focus guide can be drawn directly on top of the frame using the same
+ * 2D context. While `frozen`, the draw loop keeps running (so it resumes
+ * smoothly) but stops copying new video frames in, which visually "stales"
+ * the preview on whatever was captured — used while a request is in flight.
  */
-export function CameraView({ videoRef, isFocused, active }: CameraViewProps) {
+export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number>(0);
 
@@ -24,7 +28,7 @@ export function CameraView({ videoRef, isFocused, active }: CameraViewProps) {
 
     const draw = () => {
       rafRef.current = requestAnimationFrame(draw);
-      if (!active || video.readyState < video.HAVE_CURRENT_DATA) return;
+      if (!active || frozen || video.readyState < video.HAVE_CURRENT_DATA) return;
 
       const { clientWidth: w, clientHeight: h } = canvas;
       if (canvas.width !== w || canvas.height !== h) {
@@ -49,27 +53,17 @@ export function CameraView({ videoRef, isFocused, active }: CameraViewProps) {
       const offsetY = (canvas.height - drawHeight) / 2;
       ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
 
-      // Focus guide overlay: green box + "Reading…" when sharp enough to
-      // send, amber "Hold steady" otherwise.
+      // Focus guide box — the floating CaptureStatusHint carries the text.
       const guideColor = isFocused ? 'rgba(80, 220, 140, 0.9)' : 'rgba(240, 200, 80, 0.9)';
       ctx.strokeStyle = guideColor;
       ctx.lineWidth = 3;
       const margin = Math.min(canvas.width, canvas.height) * 0.08;
       ctx.strokeRect(margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
-
-      ctx.fillStyle = guideColor;
-      ctx.font = '600 16px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        isFocused ? 'Reading…' : 'Hold steady over the text',
-        canvas.width / 2,
-        canvas.height - margin / 2,
-      );
     };
 
     rafRef.current = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [videoRef, isFocused, active]);
+  }, [videoRef, isFocused, active, frozen]);
 
-  return <canvas ref={canvasRef} className="camera-canvas" />;
+  return <canvas ref={canvasRef} className={`camera-canvas ${frozen ? 'camera-canvas--frozen' : ''}`} />;
 }

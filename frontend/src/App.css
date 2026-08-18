@@ -19,6 +19,68 @@
   height: 100%;
   display: block;
   background: #000;
+  transition: filter 0.2s ease;
+}
+
+.camera-canvas--frozen {
+  filter: brightness(0.6) saturate(0.7);
+}
+
+.status-hint {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+
+.status-hint--focused {
+  background: rgba(80, 220, 140, 0.18);
+  border: 1px solid rgba(80, 220, 140, 0.5);
+  color: #86efac;
+}
+
+.status-hint--blurry {
+  background: rgba(240, 200, 80, 0.18);
+  border: 1px solid rgba(240, 200, 80, 0.5);
+  color: #fde68a;
+}
+
+.status-hint--processing {
+  background: rgba(148, 163, 184, 0.18);
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  color: #e2e8f0;
+}
+
+.status-hint-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-hint-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: currentColor;
+  animation: status-hint-spin 0.8s linear infinite;
+}
+
+@keyframes status-hint-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .controls {
