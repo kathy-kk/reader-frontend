@@ -1,9 +1,8 @@
 # reading-frontend
 
 Mobile web client for the [reading](../reading) app: points the device
-camera at text, streams frames to the backend's `TextExtractStack`
-WebSocket API, and plays back the extracted text + synthesized audio it
-pushes back.
+camera at text, POSTs frames to the backend's `TextExtractStack` REST API,
+and plays back the extracted text + synthesized audio it returns.
 
 The actual npm package lives in [`frontend/`](frontend/).
 
@@ -12,7 +11,7 @@ The actual npm package lives in [`frontend/`](frontend/).
 ```sh
 cd frontend
 npm install
-cp .env.example .env.local   # set VITE_WS_URL to your deployed WebSocketApiUrl
+cp .env.example .env.local   # set VITE_EXTRACT_API_URL to your deployed ExtractApiUrl
 npm run dev
 ```
 
@@ -23,42 +22,38 @@ fine for dev, but testing on a real phone over LAN needs HTTPS.
 
 - **`hooks/useCamera.ts`** — requests the back camera (`facingMode: environment`) via `getUserMedia`.
 - **`components/CameraView.tsx`** — draws the live video onto a `<canvas>` every animation frame and overlays a focus guide box. Accepts a `frozen` prop that pauses copying new video frames in (leaving the last one on screen, dimmed) while a request is in flight.
-- **`hooks/useFrameCapture.ts`** — every ~1.5s, downscales a frame so its longer edge is 800px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled), scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`), and only sends frames that are in focus — avoids burning Textract/Polly calls on blurry captures.
-- **`hooks/useReadingSocket.ts`** — owns the WebSocket connection; sends `{action:"extractFrame", image}` and surfaces `{type:"result", text, audioUrl}` / `{type:"error", message}` pushed back from the Lambda. `audioUrl` is a presigned S3 URL, not inline audio bytes — a paragraph of synthesized speech routinely exceeds API Gateway WebSocket's 32KB-per-frame limit, so the backend uploads it to S3 (PollyStack's `audioBucket`) and sends back a URL instead.
+- **`hooks/useFrameCapture.ts`** — every ~1.5s, downscales a frame so its longer edge is 1200px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled), scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`), and only sends frames that are in focus — avoids burning Textract/Polly calls on blurry captures.
+- **`hooks/useReadingApi.ts`** — POSTs `{image}` to the backend's `/api/v1/extract` and awaits `{text, audioUrl}` (or `{error}`) in the same request/response. No persistent connection, no push-back plumbing, no per-message size limit to design around — a plain REST call, so `App.tsx` knows exactly when it starts and ends by just awaiting `sendFrame`.
+- **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: focus state ("In focus — capturing" / "Hold steady over the text") while watching for a frame, or a spinner ("Reading…") once a frame's been sent and `App.tsx` is awaiting the response. Hidden entirely when not capturing.
+- **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl`. That's a presigned S3 URL, not inline audio bytes — the backend synthesizes speech via Polly, uploads it to S3, and hands back a URL, so the browser fetches/streams it directly.
 
-`lib/captureFrame.ts` exports `MAX_FRAME_PAYLOAD_BYTES` (30KB) — API Gateway
-WebSocket APIs hard-cap incoming messages at **32KB per frame**, confirmed
-live (a ~93KB payload got the connection closed with code 1009, "Max frame
-length of 32768 has been exceeded"). Their docs lead with a 128KB *total
-message* limit, but that only applies if a client fragments a send across
-multiple WS frames — browsers and Node's WebSocket alike send a single
-`.send()` call as one frame, so 32KB is the real ceiling. Not adjustable,
-and anything over it is silently rejected *before* the Lambda ever runs.
-`frameToJpegBase64` steps both JPEG quality (80% → 10%) *and* resolution
-(800px → 240px long edge) down until the encoded payload fits under that
-budget — quality alone doesn't always converge, since a detailed photo of
-text compresses far worse than a smooth photo and can still blow the
-budget at every quality step while held at 800px. `useReadingSocket.sendFrame`
-re-checks the same budget as a belt-and-suspenders guard (should be
-unreachable in practice) and refuses to send with a visible error instead
-of letting it vanish.
-- **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: focus state ("In focus — capturing" / "Hold steady over the text") while watching for a frame, or a spinner ("Reading…") once a frame's been sent and `App.tsx` is waiting on a result. Hidden entirely when not capturing.
-- **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl`.
-
-`App.tsx` tracks an `awaitingResult` flag: set the moment a frame is
-successfully sent, cleared the moment `lastResult` or `lastError` next
-changes. That flag drives three things at once — `CameraView`'s `frozen`
-prop (stale the preview), `CaptureStatusHint`'s `processing` phase (show
-the spinner), and `useFrameCapture`'s `enabled` gate (don't fire off
-another capture while one's still in flight).
+`App.tsx` tracks an `awaitingResult` flag: set right before `await sendFrame(...)`,
+cleared right after it resolves. That flag drives three things at once —
+`CameraView`'s `frozen` prop (stale the preview), `CaptureStatusHint`'s
+`processing` phase (show the spinner), and `useFrameCapture`'s `enabled`
+gate (don't fire off another capture while one's still in flight).
 
 The sharpness threshold (`focusThreshold` in `useFrameCapture`, default
 `150`) still needs tuning against real captures — `CaptureStatusHint` shows
 the live score in the pill (e.g. `Hold steady over the text (86)`), so
 point the camera at text you can and can't actually read, note what the
 number reads for each, and set `focusThreshold` from that rather than
-guessing. `150` replaced an earlier untested default of `40`, which was
-letting visibly blurry frames (e.g. a curved page's edges) through.
+guessing.
+
+### Why REST instead of WebSocket
+
+This app used to hold a persistent WebSocket connection to the backend,
+sending frames and having results pushed back asynchronously. That
+architecture ran into API Gateway WebSocket's hard, non-adjustable 32KB
+**per-frame** limit — confirmed live in testing — on both directions: the
+camera frame going in, and later the synthesized-audio response coming
+back out (fixed at the time by moving audio delivery to a presigned S3 URL
+instead of inline bytes). Switching to a plain REST POST sidesteps the
+whole problem: API Gateway (HTTP API) + Lambda's synchronous payload limit
+is ~6MB, comfortably larger than anything a camera-captured JPEG needs to
+be, and the request/response model matches this app's actual usage
+pattern (one frame in, one result out) more directly than a persistent
+connection ever did.
 
 ## Deploying (CDK)
 
@@ -91,7 +86,7 @@ version).
 
 ```sh
 npm install
-cp frontend/.env.example frontend/.env.local   # set VITE_WS_URL once
+cp frontend/.env.example frontend/.env.local   # set VITE_EXTRACT_API_URL once
 npm run deploy   # = npm run build:frontend && cdk deploy
 ```
 
@@ -104,7 +99,7 @@ Every deploy replaces the Lambda's code, so there's no stale-cache issue to
 worry about.
 
 Open the `SiteUrl` output on your phone, allow camera access, and start
-reading. `VITE_WS_URL` is baked into the JS bundle at `npm run build` time
-(from `frontend/.env.local`), not read at runtime — if the backend's
-WebSocket URL ever changes, update `.env.local` and run `npm run deploy`
-again.
+reading. `VITE_EXTRACT_API_URL` is baked into the JS bundle at `npm run
+build` time (from `frontend/.env.local`), not read at runtime — if the
+backend's API URL ever changes, update `.env.local` and run `npm run
+deploy` again.

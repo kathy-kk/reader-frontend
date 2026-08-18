@@ -1,31 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useCamera } from './hooks/useCamera';
-import { useReadingSocket } from './hooks/useReadingSocket';
+import { useReadingApi } from './hooks/useReadingApi';
 import { useFrameCapture } from './hooks/useFrameCapture';
 import { CameraView } from './components/CameraView';
 import { CaptureStatusHint, type CapturePhase } from './components/CaptureStatusHint';
 import { ResultPanel } from './components/ResultPanel';
 import './App.css';
 
-const WS_URL = import.meta.env.VITE_WS_URL ?? '';
+const EXTRACT_API_URL = import.meta.env.VITE_EXTRACT_API_URL ?? '';
 
 export default function App() {
   const { videoRef, status: cameraStatus, error: cameraError, start, stop } = useCamera();
-  const { status: socketStatus, lastResult, lastError, sendFrame } = useReadingSocket(WS_URL);
+  const { lastResult, lastError, sendFrame } = useReadingApi(EXTRACT_API_URL);
   const [capturing, setCapturing] = useState(false);
   const [awaitingResult, setAwaitingResult] = useState(false);
 
-  const ready = cameraStatus === 'ready' && socketStatus === 'open';
+  const ready = cameraStatus === 'ready';
 
-  // Freeze the preview and show a spinner from the moment a frame is sent
-  // until the next result (or error) comes back down the socket.
-  const handleFrame = useCallback((base64Jpeg: string) => {
-    if (sendFrame(base64Jpeg)) setAwaitingResult(true);
+  // Freeze the preview and show a spinner for the duration of the request —
+  // a plain REST call, so we know exactly when it starts and ends, unlike
+  // the old WebSocket push-back flow which needed to watch for a message.
+  const handleFrame = useCallback(async (base64Jpeg: string) => {
+    setAwaitingResult(true);
+    await sendFrame(base64Jpeg);
+    setAwaitingResult(false);
   }, [sendFrame]);
-
-  useEffect(() => {
-    if (lastResult || lastError) setAwaitingResult(false);
-  }, [lastResult, lastError]);
 
   const { isFocused, lastSharpness } = useFrameCapture({
     videoRef,
@@ -57,11 +56,10 @@ export default function App() {
         <button onClick={toggleCapture} className="capture-button">
           {capturing ? 'Stop' : 'Start reading'}
         </button>
-        <span className={`status-dot status-${socketStatus}`} title={`Socket: ${socketStatus}`} />
       </div>
 
       {cameraError && <p className="banner-error">Camera error: {cameraError}</p>}
-      {!WS_URL && <p className="banner-error">Set VITE_WS_URL in .env.local to your WebSocket API URL.</p>}
+      {!EXTRACT_API_URL && <p className="banner-error">Set VITE_EXTRACT_API_URL in .env.local to your extract API URL.</p>}
 
       <ResultPanel result={lastResult} error={lastError} />
     </div>

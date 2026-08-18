@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { ReadingResult } from '../hooks/useReadingSocket';
+import type { ReadingResult } from '../hooks/useReadingApi';
 
 interface ResultPanelProps {
   result: ReadingResult | null;

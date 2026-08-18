@@ -110,26 +110,6 @@
   transform: scale(0.97);
 }
 
-.status-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #666;
-}
-
-.status-dot.status-open {
-  background: #4ade80;
-}
-
-.status-dot.status-connecting {
-  background: #facc15;
-}
-
-.status-dot.status-closed,
-.status-dot.status-error {
-  background: #f87171;
-}
-
 .banner-error {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 16px);
