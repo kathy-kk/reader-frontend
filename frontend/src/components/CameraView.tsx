@@ -1,0 +1,75 @@
+import { useEffect, useRef, type RefObject } from 'react';
+
+interface CameraViewProps {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  isFocused: boolean;
+  active: boolean;
+}
+
+/**
+ * Renders the live camera feed onto a <canvas> (rather than a plain <video>)
+ * so a focus guide / status overlay can be drawn directly on top of the
+ * frame using the same 2D context.
+ */
+export function CameraView({ videoRef, isFocused, active }: CameraViewProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafRef = useRef<number>(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const draw = () => {
+      rafRef.current = requestAnimationFrame(draw);
+      if (!active || video.readyState < video.HAVE_CURRENT_DATA) return;
+
+      const { clientWidth: w, clientHeight: h } = canvas;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      if (!canvas.width || !canvas.height) return;
+
+      // Cover-fit the video into the canvas (crop instead of letterbox).
+      const videoRatio = video.videoWidth / video.videoHeight;
+      const canvasRatio = canvas.width / canvas.height;
+      let drawWidth = canvas.width;
+      let drawHeight = canvas.height;
+      if (videoRatio > canvasRatio) {
+        drawHeight = canvas.height;
+        drawWidth = drawHeight * videoRatio;
+      } else {
+        drawWidth = canvas.width;
+        drawHeight = drawWidth / videoRatio;
+      }
+      const offsetX = (canvas.width - drawWidth) / 2;
+      const offsetY = (canvas.height - drawHeight) / 2;
+      ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
+
+      // Focus guide overlay: green box + "Reading…" when sharp enough to
+      // send, amber "Hold steady" otherwise.
+      const guideColor = isFocused ? 'rgba(80, 220, 140, 0.9)' : 'rgba(240, 200, 80, 0.9)';
+      ctx.strokeStyle = guideColor;
+      ctx.lineWidth = 3;
+      const margin = Math.min(canvas.width, canvas.height) * 0.08;
+      ctx.strokeRect(margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
+
+      ctx.fillStyle = guideColor;
+      ctx.font = '600 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        isFocused ? 'Reading…' : 'Hold steady over the text',
+        canvas.width / 2,
+        canvas.height - margin / 2,
+      );
+    };
+
+    rafRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [videoRef, isFocused, active]);
+
+  return <canvas ref={canvasRef} className="camera-canvas" />;
+}
