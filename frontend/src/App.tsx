@@ -69,7 +69,7 @@ export default function App() {
       <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} />
 
       <div className="controls">
-        <CaptureToggleButton phase={phase} capturing={capturing} isFocused={isFocused} onToggle={toggleCapture} />
+        <CaptureToggleButton phase={phase} capturing={capturing} hasResult={lastResult !== null} onToggle={toggleCapture} />
         <SendButton phase={phase} isFocused={isFocused} playingAudio={playingAudio} onSend={handleSend} />
       </div>
 

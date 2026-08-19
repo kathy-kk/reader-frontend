@@ -3,8 +3,8 @@ import type { CapturePhase } from './CaptureStatusHint';
 interface CaptureToggleButtonProps {
   phase: CapturePhase;
   capturing: boolean;
-  /** Live focus state — while capturing, "Stop" shows when not yet focused (yellow hint), "Next page" once it is (green hint). */
-  isFocused: boolean;
+  /** Whether a result (text/audio) is currently being displayed — "Next page" only makes sense once there's something to move past. */
+  hasResult: boolean;
   onToggle: () => void;
 }
 
@@ -12,13 +12,14 @@ interface CaptureToggleButtonProps {
  * "Start reading" / "Stop" / "Next page" toggle. Hidden while a capture is
  * being read back (processing phase) — same treatment as SendButton, so
  * nothing in the controls bar is tappable mid-request. The label while
- * capturing tracks the focus hint: "Stop" while still hunting for focus
- * (nothing worth moving on from yet), "Next page" once focused.
+ * capturing tracks whether a result is on screen: "Stop" before anything's
+ * been captured yet (nothing to move past), "Next page" once a result is
+ * displayed.
  */
-export function CaptureToggleButton({ phase, capturing, isFocused, onToggle }: CaptureToggleButtonProps) {
+export function CaptureToggleButton({ phase, capturing, hasResult, onToggle }: CaptureToggleButtonProps) {
   if (phase === 'processing') return null;
 
-  const label = !capturing ? 'Start reading' : isFocused ? 'Next page' : 'Stop';
+  const label = !capturing ? 'Start reading' : hasResult ? 'Next page' : 'Stop';
 
   return (
     <button onClick={onToggle} className="capture-button">
