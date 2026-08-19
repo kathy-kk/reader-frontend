@@ -31,7 +31,6 @@ export function ResultPanel({ result, error, onAudioPlayingChange }: ResultPanel
       {error && <p className="result-error">{error}</p>}
       {result && (
         <>
-          <p className="result-text">{result.text || 'No text detected in this frame.'}</p>
           {result.audioUrl && (
             <audio
               ref={audioRef}
@@ -42,6 +41,7 @@ export function ResultPanel({ result, error, onAudioPlayingChange }: ResultPanel
               onEnded={() => onAudioPlayingChange?.(false)}
             />
           )}
+          <p className="result-text">{result.text || 'No text detected in this frame.'}</p>
         </>
       )}
       {!result && !error && <p className="result-hint">Point the camera at some text to begin.</p>}

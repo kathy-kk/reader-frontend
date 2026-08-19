@@ -155,11 +155,12 @@
 .result-text {
   font-size: 18px;
   line-height: 1.5;
-  margin: 0 0 12px;
+  margin: 0;
 }
 
 .result-audio {
   width: 100%;
+  margin: 0 0 12px;
 }
 
 .result-hint,
