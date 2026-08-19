@@ -1,22 +1,20 @@
-import type { CapturePhase } from './CaptureStatusHint';
-
 interface CaptureToggleButtonProps {
-  phase: CapturePhase;
   capturing: boolean;
   onToggle: () => void;
 }
 
 /**
- * "Start reading" / "Back" toggle. Hidden while a capture is being read
- * back (processing phase) — same treatment as SendButton, so nothing in
- * the controls bar is tappable mid-request.
+ * "Start reading" — only ever shown before capture begins. Hidden for the
+ * rest of the session once `capturing` is true; `ExitButton` (top-left) is
+ * the only way back from then on, deliberately far from `SendButton` in
+ * the bottom controls bar.
  */
-export function CaptureToggleButton({ phase, capturing, onToggle }: CaptureToggleButtonProps) {
-  if (phase === 'processing') return null;
+export function CaptureToggleButton({ capturing, onToggle }: CaptureToggleButtonProps) {
+  if (capturing) return null;
 
   return (
     <button onClick={onToggle} className="capture-button">
-      {capturing ? 'Back' : 'Start reading'}
+      Start reading
     </button>
   );
 }

@@ -30,7 +30,7 @@ describe('App', () => {
     vi.stubEnv('VITE_EXTRACT_API_URL', 'https://example.execute-api.ap-southeast-2.amazonaws.com');
   });
 
-  it('keeps the toggle button labeled "Back" even after a result is displayed', async () => {
+  it('hides "Start reading" and shows ExitButton once capturing, before or after a result exists', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
@@ -39,17 +39,19 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
-    await waitFor(() => screen.getByRole('button', { name: 'Back' }));
+    // Capturing now — CaptureToggleButton hides itself immediately; Exit is the only way back.
+    await waitFor(() => screen.getByRole('button', { name: 'Exit' }));
+    expect(screen.queryByRole('button', { name: 'Start reading' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => screen.getByText('Once upon a time...'));
 
-    // No "Next page" relabeling — always "Back" while capturing.
-    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
+    // Still just Exit — no bottom toggle reappears once a result is displayed.
+    expect(screen.getByRole('button', { name: 'Exit' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start reading' })).not.toBeInTheDocument();
   });
 
-  it('clears the displayed reading text after Back is pressed', async () => {
+  it('clears the displayed reading text after Exit is pressed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
@@ -58,7 +60,7 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
-    await waitFor(() => screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Exit' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => screen.getByText('Once upon a time...'));
@@ -66,7 +68,7 @@ describe('App', () => {
     // No audioUrl in this response, so there's nothing to "play" — the
     // text should still be treated as stale once the session ends, not
     // only when audio happened to be playing.
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exit' }));
 
     expect(screen.queryByText('Once upon a time...')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start reading' })).toBeInTheDocument();

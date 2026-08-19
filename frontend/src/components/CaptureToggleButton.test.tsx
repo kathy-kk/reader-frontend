@@ -3,29 +3,23 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { CaptureToggleButton } from './CaptureToggleButton';
 
 describe('CaptureToggleButton', () => {
-  it('shows "Start reading" before capture has started (idle phase)', () => {
-    render(<CaptureToggleButton phase="idle" capturing={false} onToggle={() => {}} />);
+  it('shows "Start reading" before capture has started', () => {
+    render(<CaptureToggleButton capturing={false} onToggle={() => {}} />);
 
     expect(screen.getByRole('button', { name: 'Start reading' })).toBeInTheDocument();
   });
 
-  it('always shows "Back" while capturing, regardless of whether a result has been displayed yet', () => {
-    render(<CaptureToggleButton phase="watching" capturing={true} onToggle={() => {}} />);
-
-    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
-  });
-
-  it('hides the button while a capture is being read back (processing phase)', () => {
-    render(<CaptureToggleButton phase="processing" capturing={true} onToggle={() => {}} />);
+  it('is hidden for the rest of the session once capturing starts', () => {
+    render(<CaptureToggleButton capturing={true} onToggle={() => {}} />);
 
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('calls onToggle when tapped', () => {
     const onToggle = vi.fn();
-    render(<CaptureToggleButton phase="watching" capturing={true} onToggle={onToggle} />);
+    render(<CaptureToggleButton capturing={false} onToggle={onToggle} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
 
     expect(onToggle).toHaveBeenCalledTimes(1);
   });

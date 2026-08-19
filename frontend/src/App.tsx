@@ -5,6 +5,7 @@ import { useFrameCapture } from './hooks/useFrameCapture';
 import { CameraView } from './components/CameraView';
 import { CaptureStatusHint } from './components/CaptureStatusHint';
 import { CaptureToggleButton } from './components/CaptureToggleButton';
+import { ExitButton } from './components/ExitButton';
 import { SendButton } from './components/SendButton';
 import { ResultPanel } from './components/ResultPanel';
 import { deriveCapturePhase } from './lib/capturePhase';
@@ -66,9 +67,10 @@ export default function App() {
       <video ref={videoRef} className="camera-source" playsInline muted autoPlay />
       <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult} />
       <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} />
+      <ExitButton phase={phase} onExit={toggleCapture} />
 
       <div className="controls">
-        <CaptureToggleButton phase={phase} capturing={capturing} onToggle={toggleCapture} />
+        <CaptureToggleButton capturing={capturing} onToggle={toggleCapture} />
         <SendButton phase={phase} isFocused={isFocused} playingAudio={playingAudio} onSend={handleSend} />
       </div>
 
