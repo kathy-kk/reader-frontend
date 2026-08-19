@@ -1,48 +1,63 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { useCamera } from './hooks/useCamera';
 import { useReadingApi } from './hooks/useReadingApi';
 import { useFrameCapture } from './hooks/useFrameCapture';
 import { CameraView } from './components/CameraView';
-import { CaptureStatusHint, type CapturePhase } from './components/CaptureStatusHint';
+import { CaptureStatusHint } from './components/CaptureStatusHint';
+import { CaptureToggleButton } from './components/CaptureToggleButton';
+import { SendButton } from './components/SendButton';
 import { ResultPanel } from './components/ResultPanel';
+import { deriveCapturePhase } from './lib/capturePhase';
 import './App.css';
 
 const EXTRACT_API_URL = import.meta.env.VITE_EXTRACT_API_URL ?? '';
 
 export default function App() {
   const { videoRef, status: cameraStatus, error: cameraError, start, stop } = useCamera();
-  const { lastResult, lastError, sendFrame } = useReadingApi(EXTRACT_API_URL);
+  const { lastResult, lastError, sendFrame, reset } = useReadingApi(EXTRACT_API_URL);
   const [capturing, setCapturing] = useState(false);
   const [awaitingResult, setAwaitingResult] = useState(false);
+  const [playingAudio, setPlayingAudio] = useState(false);
 
   const ready = cameraStatus === 'ready';
 
-  // Freeze the preview and show a spinner for the duration of the request —
-  // a plain REST call, so we know exactly when it starts and ends, unlike
-  // the old WebSocket push-back flow which needed to watch for a message.
-  const handleFrame = useCallback(async (base64Jpeg: string) => {
-    setAwaitingResult(true);
-    await sendFrame(base64Jpeg);
-    setAwaitingResult(false);
-  }, [sendFrame]);
-
-  const { isFocused, lastSharpness } = useFrameCapture({
+  const { isFocused, lastSharpness, captureNow } = useFrameCapture({
     videoRef,
     enabled: capturing && ready && !awaitingResult,
-    onFrame: handleFrame,
   });
 
-  const phase: CapturePhase = !capturing ? 'idle' : awaitingResult ? 'processing' : 'watching';
+  const phase = deriveCapturePhase({ capturing, ready, awaitingResult });
 
+  // Labeled "Stop"/"Next page" while capturing (CaptureToggleButton), but
+  // either way this fully ends the session — stops the camera, back to
+  // idle. If audio from the last result is still playing, also clears the
+  // result: that unmounts ResultPanel's <audio> element, which actually
+  // stops playback (rather than just hiding a still-playing element) and
+  // leaves the UI genuinely back at its initial state.
   const toggleCapture = async () => {
     if (capturing) {
       stop();
       setCapturing(false);
       setAwaitingResult(false);
+      if (playingAudio) reset();
+      setPlayingAudio(false);
       return;
     }
     await start();
     setCapturing(true);
+  };
+
+  // User-triggered send: grabs whatever's on screen right now and POSTs
+  // it. Freezes the preview and shows a spinner for the duration of the
+  // request. SendButton itself gates on isFocused (only rendered once
+  // focused), so by the time this fires the frame should be in-focus.
+  const handleSend = async () => {
+    const base64Jpeg = captureNow();
+    if (!base64Jpeg) return; // camera not ready yet
+
+    setAwaitingResult(true);
+    await sendFrame(base64Jpeg);
+    setAwaitingResult(false);
   };
 
   return (
@@ -53,15 +68,14 @@ export default function App() {
       <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} />
 
       <div className="controls">
-        <button onClick={toggleCapture} className="capture-button">
-          {capturing ? 'Stop' : 'Start reading'}
-        </button>
+        <CaptureToggleButton phase={phase} capturing={capturing} isFocused={isFocused} onToggle={toggleCapture} />
+        <SendButton phase={phase} isFocused={isFocused} playingAudio={playingAudio} onSend={handleSend} />
       </div>
 
       {cameraError && <p className="banner-error">Camera error: {cameraError}</p>}
       {!EXTRACT_API_URL && <p className="banner-error">Set VITE_EXTRACT_API_URL in .env.local to your extract API URL.</p>}
 
-      <ResultPanel result={lastResult} error={lastError} />
+      <ResultPanel result={lastResult} error={lastError} onAudioPlayingChange={setPlayingAudio} />
     </div>
   );
 }

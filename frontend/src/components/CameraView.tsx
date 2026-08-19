@@ -65,5 +65,15 @@ export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewPr
     return () => cancelAnimationFrame(rafRef.current);
   }, [videoRef, isFocused, active, frozen]);
 
+  // Going back to idle (session ended) should look like idle, not a
+  // freeze-frame of whatever was last on screen — clear the canvas so the
+  // CSS black background shows through, instead of leaving stale pixels.
+  useEffect(() => {
+    if (active) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }, [active]);
+
   return <canvas ref={canvasRef} className={`camera-canvas ${frozen ? 'camera-canvas--frozen' : ''}`} />;
 }

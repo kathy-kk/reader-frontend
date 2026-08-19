@@ -4,9 +4,11 @@ import type { ReadingResult } from '../hooks/useReadingApi';
 interface ResultPanelProps {
   result: ReadingResult | null;
   error: string | null;
+  /** Fires on the <audio> element's play/pause/ended events, so the parent can e.g. hide Send while it's playing. */
+  onAudioPlayingChange?: (playing: boolean) => void;
 }
 
-export function ResultPanel({ result, error }: ResultPanelProps) {
+export function ResultPanel({ result, error, onAudioPlayingChange }: ResultPanelProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -19,7 +21,8 @@ export function ResultPanel({ result, error }: ResultPanelProps) {
     audioRef.current.src = result.audioUrl;
     void audioRef.current.play().catch(() => {
       // Autoplay can be blocked until the user interacts with the page;
-      // the <audio controls> element still lets them press play manually.
+      // the <audio controls> element still lets them press play manually
+      // — onPlay below still fires once they do.
     });
   }, [result]);
 
@@ -29,7 +32,16 @@ export function ResultPanel({ result, error }: ResultPanelProps) {
       {result && (
         <>
           <p className="result-text">{result.text || 'No text detected in this frame.'}</p>
-          {result.audioUrl && <audio ref={audioRef} controls className="result-audio" />}
+          {result.audioUrl && (
+            <audio
+              ref={audioRef}
+              controls
+              className="result-audio"
+              onPlay={() => onAudioPlayingChange?.(true)}
+              onPause={() => onAudioPlayingChange?.(false)}
+              onEnded={() => onAudioPlayingChange?.(false)}
+            />
+          )}
         </>
       )}
       {!result && !error && <p className="result-hint">Point the camera at some text to begin.</p>}

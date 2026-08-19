@@ -54,5 +54,14 @@ export function useReadingApi(baseApiUrl: string) {
     }
   }, [baseApiUrl]);
 
-  return { lastResult, lastError, sendFrame };
+  // Clears the displayed result/error. Used to fully reset to the initial
+  // state — clearing lastResult also unmounts ResultPanel's <audio>
+  // element, which is the idiomatic way to actually stop playback rather
+  // than reaching into it with a ref.
+  const reset = useCallback(() => {
+    setLastResult(null);
+    setLastError(null);
+  }, []);
+
+  return { lastResult, lastError, sendFrame, reset };
 }

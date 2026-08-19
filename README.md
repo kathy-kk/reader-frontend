@@ -18,27 +18,74 @@ npm run dev
 `getUserMedia` (camera access) requires a secure context — `localhost` is
 fine for dev, but testing on a real phone over LAN needs HTTPS.
 
+## Testing
+
+```sh
+npm test          # vitest run — single pass, CI-friendly
+npm run test:watch
+```
+
+Vitest + jsdom, with the `canvas` npm package (node-canvas) installed so
+`HTMLCanvasElement.getContext('2d')`/`drawImage`/`toDataURL` do *real*
+pixel rendering in tests, not a stub. Two jsdom quirks worth knowing if you
+add more tests like these:
+- jsdom never fires `Image.onload`/`onerror` at all — even for inline
+  `data:` URIs — unless `resources: 'usable'` is set (see
+  `vite.config.ts`'s `test.environmentOptions.jsdom`); without it,
+  anything awaiting an image load just hangs until the test times out.
+- jsdom doesn't implement real media playback — `HTMLMediaElement.play()`
+  returns `undefined` instead of a Promise (real browsers always return
+  one), which breaks any code calling `.catch()` on it. Stubbed in
+  `src/test/setup.ts`.
+
+There's no way to simulate an actual `<video>` camera feed outside a real
+browser — jsdom doesn't decode video — so the tests exercise what *can* be
+faithfully tested with real data instead:
+
+- **`src/lib/captureFrame.test.ts`** — draws a real photo (`src/test/fixtures/book-page.jpg`) onto a canvas and confirms `frameToJpegBase64` produces valid JPEG bytes, and `laplacianVariance` scores it well above the app's focus threshold.
+- **`src/hooks/useReadingApi.test.ts`** — takes that same real, canvas-encoded photo and feeds it through `useReadingApi().sendFrame()` with a mocked `fetch`, asserting the extract API actually gets POSTed with that exact image data, plus the error and missing-URL paths.
+- **`src/lib/capturePhase.test.ts`** — unit tests for `deriveCapturePhase`, the pure function behind idle/watching/processing: watching only when `capturing && ready && !awaitingResult`, idle before the camera's up, processing while a request's in flight.
+- **`src/components/SendButton.test.tsx`** — confirms the button actually renders/doesn't render (not just disabled — genuinely absent from the DOM) for every combination of phase, focus state, and audio-playing, plus that tapping it fires `onSend`.
+- **`src/components/ResultPanel.test.tsx`** — fires `play`/`pause`/`ended` on the `<audio>` element and confirms `onAudioPlayingChange` reports the right boolean each time.
+- **`src/components/CaptureToggleButton.test.tsx`** — confirms the label ("Start reading" / "Stop" / "Next page", by phase and focus state) and hidden-during-processing rendering.
+- **`src/components/CameraView.test.tsx`** — pre-fills the canvas with a real pixel, toggles `active` to false, and confirms via `getImageData` that it's actually cleared (transparent alpha), not just that no error was thrown.
+
+`src/test/loadFixtureImage.ts` is the shared helper the first two use to
+decode the fixture onto a real canvas.
+
 ## How it works
 
 - **`hooks/useCamera.ts`** — requests the back camera (`facingMode: environment`) via `getUserMedia`.
-- **`components/CameraView.tsx`** — draws the live video onto a `<canvas>` every animation frame and overlays a focus guide box. Accepts a `frozen` prop that pauses copying new video frames in (leaving the last one on screen, dimmed) while a request is in flight.
-- **`hooks/useFrameCapture.ts`** — every ~1.5s, downscales a frame so its longer edge is 1200px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled), scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`), and only sends frames that are in focus — avoids burning Textract/Polly calls on blurry captures.
+- **`components/CameraView.tsx`** — draws the live video onto a `<canvas>` every animation frame and overlays a focus guide box. Accepts a `frozen` prop that pauses copying new video frames in (leaving the last one on screen, dimmed) while a request is in flight. When `active` goes false (session ended), clears the canvas outright — otherwise it'd sit on a freeze-frame of the last thing seen instead of looking like idle.
+- **`hooks/useFrameCapture.ts`** — every ~500ms, downscales a frame so its longer edge is 1200px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled) and scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`) to drive the live `isFocused` hint. Exposes `captureNow()`, which grabs + encodes whatever's on screen at the moment it's called.
 - **`hooks/useReadingApi.ts`** — POSTs `{image}` to the backend's `/api/v1/extract` and awaits `{text, audioUrl}` (or `{error}`) in the same request/response. No persistent connection, no push-back plumbing, no per-message size limit to design around — a plain REST call, so `App.tsx` knows exactly when it starts and ends by just awaiting `sendFrame`.
-- **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: focus state ("In focus — capturing" / "Hold steady over the text") while watching for a frame, or a spinner ("Reading…") once a frame's been sent and `App.tsx` is awaiting the response. Hidden entirely when not capturing.
-- **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl`. That's a presigned S3 URL, not inline audio bytes — the backend synthesizes speech via Polly, uploads it to S3, and hands back a URL, so the browser fetches/streams it directly.
+- **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: live focus hint ("Looks good — tap Send" / "Hold steady over the text", with the live sharpness number) while watching, or a spinner ("Reading…") once Send has been pressed and `App.tsx` is awaiting the response. Hidden entirely when not capturing.
+- **`components/SendButton.tsx`** — only actually rendered (not just disabled) when *all* of: watching phase, `isFocused` is true ("Looks good", not "Hold steady"), and no previous result's audio is still playing. So the button itself is the hard gate — press it and the frame is, by construction, in focus, network-idle, and not stepping on playback.
+- **`components/CaptureToggleButton.tsx`** — "Start reading" / "Stop" / "Next page" toggle. Hidden during the processing phase, same treatment as `SendButton`. Label while capturing tracks the focus hint: **"Stop"** while still hunting for focus (yellow — nothing worth moving past yet), **"Next page"** once focused (green). Either label performs the exact same action underneath — see below.
+- **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl` (a presigned S3 URL — the backend synthesizes speech via Polly, uploads it to S3, and hands back a URL, so the browser fetches/streams it directly). Reports play/pause/ended back up via `onAudioPlayingChange`.
 
-`App.tsx` tracks an `awaitingResult` flag: set right before `await sendFrame(...)`,
-cleared right after it resolves. That flag drives three things at once —
-`CameraView`'s `frozen` prop (stale the preview), `CaptureStatusHint`'s
-`processing` phase (show the spinner), and `useFrameCapture`'s `enabled`
-gate (don't fire off another capture while one's still in flight).
+`App.tsx` tracks two flags around `handleSend` (which calls `captureNow()`
+then `sendFrame`): `awaitingResult` (set for the duration of the request)
+and `playingAudio` (driven by `ResultPanel`'s `onAudioPlayingChange`, so it
+spans the *entire* playback, not just the network round trip). Both feed
+into whether `SendButton` renders, so it stays hidden through processing
+*and* through the audio actually being read aloud — not just while the
+`fetch` is in flight.
 
-The sharpness threshold (`focusThreshold` in `useFrameCapture`, default
-`150`) still needs tuning against real captures — `CaptureStatusHint` shows
-the live score in the pill (e.g. `Hold steady over the text (86)`), so
-point the camera at text you can and can't actually read, note what the
-number reads for each, and set `focusThreshold` from that rather than
-guessing.
+`CaptureToggleButton` always performs the same action regardless of its
+current label ("Stop" or "Next page"): fully end the session (stop the
+camera, back to idle). If audio was playing when it's pressed, it
+additionally calls `useReadingApi`'s `reset()`, which clears `lastResult` —
+that unmounts `ResultPanel`'s `<audio>` element, which is what actually
+stops playback (rather than just hiding a still-playing element), leaving
+the UI genuinely back at its initial state instead of a frozen "Point the
+camera..." screen with audio still going in the background.
+
+The sharpness threshold (`focusThreshold` in `useFrameCapture`) is a real
+gate again (Send won't even render below it) — tune it against real device
+readings if it feels wrong: point the camera at text you can and can't
+actually read, watch the live number in the pill (e.g. `Hold steady over
+the text (38)`), and set `focusThreshold` from that rather than guessing.
 
 ### Why REST instead of WebSocket
 

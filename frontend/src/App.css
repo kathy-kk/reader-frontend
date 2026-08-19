@@ -110,6 +110,21 @@
   transform: scale(0.97);
 }
 
+.send-button {
+  padding: 14px 28px;
+  border-radius: 999px;
+  border: none;
+  background: #4ade80;
+  color: #0b0f14;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.send-button:active {
+  transform: scale(0.97);
+}
+
 .banner-error {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 16px);

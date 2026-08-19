@@ -9,8 +9,8 @@ interface CaptureStatusHintProps {
 
 /**
  * Floating pill over the camera view telling the reader what's happening:
- * hidden while idle, focus state (+ live sharpness number) while watching
- * for a good frame, and a spinner once a frame's been sent and we're
+ * hidden while idle, a live focus hint (advisory, not a gate) while
+ * watching, or a spinner once the Send button has been pressed and we're
  * waiting on the backend.
  */
 export function CaptureStatusHint({ phase, isFocused, sharpness }: CaptureStatusHintProps) {
@@ -30,7 +30,7 @@ export function CaptureStatusHint({ phase, isFocused, sharpness }: CaptureStatus
   return (
     <div className={`status-hint ${isFocused ? 'status-hint--focused' : 'status-hint--blurry'}`}>
       <span className="status-hint-dot" />
-      {isFocused ? 'In focus — capturing' : 'Hold steady over the text'}
+      {isFocused ? 'Looks good — tap Send' : 'Hold steady over the text'}
       {sharpnessLabel}
     </div>
   );
