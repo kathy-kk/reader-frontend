@@ -9,10 +9,10 @@ describe('CaptureToggleButton', () => {
     expect(screen.getByRole('button', { name: 'Start reading' })).toBeInTheDocument();
   });
 
-  it('always shows "Stop" while capturing, regardless of whether a result has been displayed yet', () => {
+  it('always shows "Back" while capturing, regardless of whether a result has been displayed yet', () => {
     render(<CaptureToggleButton phase="watching" capturing={true} onToggle={() => {}} />);
 
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
   });
 
   it('hides the button while a capture is being read back (processing phase)', () => {
@@ -25,7 +25,7 @@ describe('CaptureToggleButton', () => {
     const onToggle = vi.fn();
     render(<CaptureToggleButton phase="watching" capturing={true} onToggle={onToggle} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 
     expect(onToggle).toHaveBeenCalledTimes(1);
   });

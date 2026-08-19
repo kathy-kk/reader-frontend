@@ -7,7 +7,7 @@ interface CaptureToggleButtonProps {
 }
 
 /**
- * "Start reading" / "Stop" toggle. Hidden while a capture is being read
+ * "Start reading" / "Back" toggle. Hidden while a capture is being read
  * back (processing phase) — same treatment as SendButton, so nothing in
  * the controls bar is tappable mid-request.
  */
@@ -16,7 +16,7 @@ export function CaptureToggleButton({ phase, capturing, onToggle }: CaptureToggl
 
   return (
     <button onClick={onToggle} className="capture-button">
-      {capturing ? 'Stop' : 'Start reading'}
+      {capturing ? 'Back' : 'Start reading'}
     </button>
   );
 }
