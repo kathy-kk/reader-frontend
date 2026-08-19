@@ -32,7 +32,7 @@ export function useFrameCapture({
   enabled,
   intervalMs = 500,
   maxWidth = 1200,
-  focusThreshold = 60,
+  focusThreshold = 50,
 }: UseFrameCaptureOptions) {
   const [lastSharpness, setLastSharpness] = useState<number | null>(null);
   const [isFocused, setIsFocused] = useState(false);
