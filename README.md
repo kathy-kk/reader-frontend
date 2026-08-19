@@ -49,6 +49,7 @@ faithfully tested with real data instead:
 - **`src/components/ResultPanel.test.tsx`** — fires `play`/`pause`/`ended` on the `<audio>` element and confirms `onAudioPlayingChange` reports the right boolean each time.
 - **`src/components/CaptureToggleButton.test.tsx`** — confirms the label ("Start reading" / "Stop" / "Next page", by phase and focus state) and hidden-during-processing rendering.
 - **`src/components/CameraView.test.tsx`** — pre-fills the canvas with a real pixel, toggles `active` to false, and confirms via `getImageData` that it's actually cleared (transparent alpha), not just that no error was thrown.
+- **`src/App.test.tsx`** — mocks `useCamera`/`useFrameCapture` (real getUserMedia/video decoding aren't available outside a browser) and mocks `fetch`, then drives the actual UI: Start reading → Send → confirm the extracted text renders → Stop → confirm the text is gone. This is the one that caught a real bug: `toggleCapture` only called `useReadingApi`'s `reset()` when audio happened to be playing, so a text-only result (or one whose audio had already finished) stayed on screen after Stop. Fixed by always calling `reset()` when the session ends, not conditionally.
 
 `src/test/loadFixtureImage.ts` is the shared helper the first two use to
 decode the fixture onto a real canvas.
@@ -74,12 +75,13 @@ into whether `SendButton` renders, so it stays hidden through processing
 
 `CaptureToggleButton` always performs the same action regardless of its
 current label ("Stop" or "Next page"): fully end the session (stop the
-camera, back to idle). If audio was playing when it's pressed, it
-additionally calls `useReadingApi`'s `reset()`, which clears `lastResult` —
-that unmounts `ResultPanel`'s `<audio>` element, which is what actually
-stops playback (rather than just hiding a still-playing element), leaving
-the UI genuinely back at its initial state instead of a frozen "Point the
-camera..." screen with audio still going in the background.
+camera, `useReadingApi`'s `reset()`, back to idle) — unconditionally, not
+just when audio happened to be playing. `reset()` clears `lastResult`,
+which both wipes the stale text (`App.test.tsx` covers this — it used to
+linger after Stop whenever there was no audio in flight to trigger it) and
+unmounts `ResultPanel`'s `<audio>` element, which is what actually stops
+playback if it was still going, rather than just hiding a still-playing
+element.
 
 The sharpness threshold (`focusThreshold` in `useFrameCapture`) is a real
 gate again (Send won't even render below it) — tune it against real device

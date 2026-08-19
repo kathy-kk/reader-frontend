@@ -30,17 +30,18 @@ export default function App() {
 
   // Labeled "Stop"/"Next page" while capturing (CaptureToggleButton), but
   // either way this fully ends the session — stops the camera, back to
-  // idle. If audio from the last result is still playing, also clears the
-  // result: that unmounts ResultPanel's <audio> element, which actually
-  // stops playback (rather than just hiding a still-playing element) and
-  // leaves the UI genuinely back at its initial state.
+  // idle. Always clears the last result too, not just when audio happened
+  // to be playing: leftover text (with or without audio, playing or not)
+  // is stale the moment the session ends, and reset() is also what
+  // unmounts ResultPanel's <audio> element, which is what actually stops
+  // playback if it was still going.
   const toggleCapture = async () => {
     if (capturing) {
       stop();
       setCapturing(false);
       setAwaitingResult(false);
-      if (playingAudio) reset();
       setPlayingAudio(false);
+      reset();
       return;
     }
     await start();
