@@ -28,13 +28,12 @@ export default function App() {
 
   const phase = deriveCapturePhase({ capturing, ready, awaitingResult });
 
-  // Labeled "Stop"/"Next page" while capturing (CaptureToggleButton), but
-  // either way this fully ends the session — stops the camera, back to
-  // idle. Always clears the last result too, not just when audio happened
-  // to be playing: leftover text (with or without audio, playing or not)
-  // is stale the moment the session ends, and reset() is also what
-  // unmounts ResultPanel's <audio> element, which is what actually stops
-  // playback if it was still going.
+  // Fully ends the session — stops the camera, back to idle. Always clears
+  // the last result too, not just when audio happened to be playing:
+  // leftover text (with or without audio, playing or not) is stale the
+  // moment the session ends, and reset() is also what unmounts
+  // ResultPanel's <audio> element, which is what actually stops playback
+  // if it was still going.
   const toggleCapture = async () => {
     if (capturing) {
       stop();
@@ -69,7 +68,7 @@ export default function App() {
       <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} />
 
       <div className="controls">
-        <CaptureToggleButton phase={phase} capturing={capturing} hasResult={lastResult !== null} onToggle={toggleCapture} />
+        <CaptureToggleButton phase={phase} capturing={capturing} onToggle={toggleCapture} />
         <SendButton phase={phase} isFocused={isFocused} playingAudio={playingAudio} onSend={handleSend} />
       </div>
 
