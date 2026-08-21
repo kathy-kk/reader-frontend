@@ -252,6 +252,18 @@ describe('App', () => {
 
     const audioEl = container.querySelector('audio');
     expect(audioEl).not.toBeNull();
+
+    // Pre-fill the canvas with a non-transparent pixel to prove `blank`
+    // actually clears it on play, rather than the test just seeing an
+    // untouched (already-transparent) canvas.
+    const canvas = container.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    canvas.width = 10;
+    canvas.height = 10;
+    ctx.fillStyle = 'red';
+    ctx.fillRect(0, 0, 10, 10);
+    expect(ctx.getImageData(0, 0, 1, 1).data[3]).toBe(255); // opaque before
+
     fireEvent.play(audioEl!);
 
     await waitFor(() => {
@@ -262,7 +274,10 @@ describe('App', () => {
     expect(lastReliabilityCall.enabled).toBe(false);
     // The preview greys out (CameraView's `frozen` prop) any time capture
     // is actually paused, not just while a request is in flight or staled.
-    expect(container.querySelector('canvas')).toHaveClass('camera-canvas--frozen');
+    expect(canvas).toHaveClass('camera-canvas--frozen');
+    // While audio is playing specifically, it goes further and blanks
+    // outright (CameraView's `blank` prop), not just dims/greys.
+    expect(ctx.getImageData(0, 0, 1, 1).data[3]).toBe(0);
     // Top panel says so too, rather than showing a stale/misleading
     // readiness hint (the mocks report isFocused/isTextReliable true).
     expect(screen.getByText('Playing audio — capture paused')).toBeInTheDocument();

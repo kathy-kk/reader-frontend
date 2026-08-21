@@ -17,6 +17,15 @@ interface CameraViewProps {
    * or the result audio playing.
    */
   frozen: boolean;
+  /**
+   * Clear the canvas outright (blank, same as idle) rather than leaving a
+   * dimmed freeze-frame — used while the result audio is playing, since
+   * there's nothing meaningful left to show and a blank screen reads more
+   * clearly as "capture is off" than a grey photo does. Implies `frozen`
+   * (App.tsx already includes `playingAudio` in what it passes as
+   * `frozen`); this just goes one step further for that specific case.
+   */
+  blank: boolean;
 }
 
 /**
@@ -24,9 +33,10 @@ interface CameraViewProps {
  * so a focus guide can be drawn directly on top of the frame using the same
  * 2D context. While `frozen`, the draw loop keeps running (so it resumes
  * smoothly) but stops copying new video frames in, which visually "stales"
- * the preview (dimmed + greyscale) on whatever was last captured.
+ * the preview (dimmed + greyscale) on whatever was last captured — or, if
+ * `blank` too, wipes it to nothing instead of leaving that freeze-frame up.
  */
-export function CameraView({ videoRef, isFocused, isTextReliable, checkingText, active, frozen }: CameraViewProps) {
+export function CameraView({ videoRef, isFocused, isTextReliable, checkingText, active, frozen, blank }: CameraViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number>(0);
 
@@ -84,12 +94,17 @@ export function CameraView({ videoRef, isFocused, isTextReliable, checkingText, 
   // Going back to idle (session ended) should look like idle, not a
   // freeze-frame of whatever was last on screen — clear the canvas so the
   // CSS black background shows through, instead of leaving stale pixels.
+  // Same treatment while `blank` (audio playing): there's nothing useful
+  // left to show, so go fully blank rather than a dimmed freeze-frame. The
+  // draw loop naturally repopulates the canvas on its own once `blank`
+  // (and `frozen`, which App.tsx keeps in step with it) clears again — no
+  // extra effect needed to resume.
   useEffect(() => {
-    if (active) return;
+    if (active && !blank) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }, [active]);
+  }, [active, blank]);
 
   return <canvas ref={canvasRef} className={`camera-canvas ${frozen ? 'camera-canvas--frozen' : ''}`} />;
 }

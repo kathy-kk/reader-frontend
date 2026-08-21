@@ -160,7 +160,9 @@ export default function App() {
           matches whether anything is actually being sampled right now.
           isFocused/isTextReliable are passed the same sticky-while-staled
           way as CaptureStatusHint below, so the guide box color and the
-          pill text can never disagree. */}
+          pill text can never disagree. While audio is playing specifically,
+          `blank` goes further than `frozen`'s dim/grey — the canvas clears
+          outright, since there's nothing meaningful left to show. */}
       <CameraView
         videoRef={videoRef}
         isFocused={staled || isFocused}
@@ -168,6 +170,7 @@ export default function App() {
         checkingText={checkingText}
         active={capturing}
         frozen={awaitingResult || staled || playingAudio}
+        blank={playingAudio}
       />
       <CaptureStatusHint
         phase={phase}
