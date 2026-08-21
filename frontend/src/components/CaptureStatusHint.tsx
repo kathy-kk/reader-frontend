@@ -7,15 +7,29 @@ interface CaptureStatusHintProps {
   sharpness: number | null;
   /** Score needed to count as "in focus" — shown alongside the live score so the reader knows the actual trigger point, not just their current number. */
   focusThreshold: number;
+  /** Second, more expensive readiness check (backend OCR-confidence, via useReliabilityApi) — only meaningful once isFocused is true. */
+  isTextReliable: boolean;
+  /** True while a reliability check request is actually in flight. */
+  checkingText: boolean;
 }
 
 /**
  * Floating pill over the camera view telling the reader what's happening:
- * hidden while idle, a live focus hint (advisory, not a gate) while
+ * hidden while idle, a live readiness hint (advisory, not a gate) while
  * watching, or a spinner once the Send button has been pressed and we're
- * waiting on the backend.
+ * waiting on the backend. Readiness is two checks in sequence — sharpness
+ * first (cheap, continuous, client-side), then OCR reliability (a backend
+ * call, only once sharp) — so the hint has four distinct states while
+ * watching, not two.
  */
-export function CaptureStatusHint({ phase, isFocused, sharpness, focusThreshold }: CaptureStatusHintProps) {
+export function CaptureStatusHint({
+  phase,
+  isFocused,
+  sharpness,
+  focusThreshold,
+  isTextReliable,
+  checkingText,
+}: CaptureStatusHintProps) {
   if (phase === 'idle') return null;
 
   if (phase === 'processing') {
@@ -31,11 +45,37 @@ export function CaptureStatusHint({ phase, isFocused, sharpness, focusThreshold 
   // number actually counts as "in focus", not just where things stand now.
   const sharpnessLabel = sharpness === null ? '' : ` (${Math.round(sharpness)}/${focusThreshold})`;
 
+  if (!isFocused) {
+    return (
+      <div className="status-hint status-hint--blurry">
+        <span className="status-hint-dot" />
+        Hold steady over the text{sharpnessLabel}
+      </div>
+    );
+  }
+
+  if (checkingText) {
+    return (
+      <div className="status-hint status-hint--checking">
+        <span className="status-hint-spinner" />
+        Checking text clarity…
+      </div>
+    );
+  }
+
+  if (!isTextReliable) {
+    return (
+      <div className="status-hint status-hint--blurry">
+        <span className="status-hint-dot" />
+        Text unclear — try repositioning
+      </div>
+    );
+  }
+
   return (
-    <div className={`status-hint ${isFocused ? 'status-hint--focused' : 'status-hint--blurry'}`}>
+    <div className="status-hint status-hint--focused">
       <span className="status-hint-dot" />
-      {isFocused ? 'Looks good — tap Send' : 'Hold steady over the text'}
-      {sharpnessLabel}
+      Looks good — tap Send{sharpnessLabel}
     </div>
   );
 }

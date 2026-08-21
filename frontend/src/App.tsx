@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useCamera } from './hooks/useCamera';
 import { useReadingApi } from './hooks/useReadingApi';
 import { useFrameCapture, DEFAULT_FOCUS_THRESHOLD } from './hooks/useFrameCapture';
+import { useReliabilityApi } from './hooks/useReliabilityApi';
 import { CameraView } from './components/CameraView';
 import { CaptureStatusHint } from './components/CaptureStatusHint';
 import { CaptureToggleButton } from './components/CaptureToggleButton';
@@ -28,6 +29,18 @@ export default function App() {
     focusThreshold: DEFAULT_FOCUS_THRESHOLD,
   });
 
+  // Second, more expensive readiness check: the backend's own OCR
+  // confidence (Textract), polled over the network rather than run
+  // on-device. Only enabled once already sharpness-focused — no point
+  // checking a frame already known to be blurry.
+  const { isReliable: isTextReliable, checking: checkingText } = useReliabilityApi({
+    videoRef,
+    baseApiUrl: EXTRACT_API_URL,
+    enabled: capturing && ready && !awaitingResult && isFocused,
+  });
+
+  const isReadyToSend = isFocused && isTextReliable;
+
   const phase = deriveCapturePhase({ capturing, ready, awaitingResult });
 
   // Fully ends the session — stops the camera, back to idle. Always clears
@@ -51,8 +64,9 @@ export default function App() {
 
   // User-triggered send: grabs whatever's on screen right now and POSTs
   // it. Freezes the preview and shows a spinner for the duration of the
-  // request. SendButton itself gates on isFocused (only rendered once
-  // focused), so by the time this fires the frame should be in-focus.
+  // request. SendButton itself gates on isReadyToSend (only rendered once
+  // both readiness checks pass), so by the time this fires the frame
+  // should be sharp and OCR-reliable.
   const handleSend = async () => {
     const base64Jpeg = captureNow();
     if (!base64Jpeg) return; // camera not ready yet
@@ -67,12 +81,19 @@ export default function App() {
       {/* Hidden — only used as the pixel source for the preview canvas and frame capture. */}
       <video ref={videoRef} className="camera-source" playsInline muted autoPlay />
       <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult} />
-      <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} focusThreshold={DEFAULT_FOCUS_THRESHOLD} />
+      <CaptureStatusHint
+        phase={phase}
+        isFocused={isFocused}
+        sharpness={lastSharpness}
+        focusThreshold={DEFAULT_FOCUS_THRESHOLD}
+        isTextReliable={isTextReliable}
+        checkingText={checkingText}
+      />
       <ExitButton phase={phase} onExit={toggleCapture} />
 
       <div className="controls">
         <CaptureToggleButton capturing={capturing} onToggle={toggleCapture} />
-        <SendButton phase={phase} isFocused={isFocused} playingAudio={playingAudio} onSend={handleSend} />
+        <SendButton phase={phase} ready={isReadyToSend} playingAudio={playingAudio} onSend={handleSend} />
       </div>
 
       {cameraError && <p className="banner-error">Camera error: {cameraError}</p>}

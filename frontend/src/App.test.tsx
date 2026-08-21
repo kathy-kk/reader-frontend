@@ -2,10 +2,11 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from './App';
 
-// useCamera/useFrameCapture touch real getUserMedia + video decoding, which
-// isn't available outside a real browser — mocked here so this test can
-// exercise App.tsx's own wiring (the actual bugs live there, not in either
-// hook) without needing either capability.
+// useCamera/useFrameCapture touch real getUserMedia + video decoding, and
+// useReliabilityApi would poll a real network endpoint on an interval —
+// none of that is available/desirable in a test, so all three are mocked
+// here to exercise App.tsx's own wiring (the actual bugs live there, not
+// in any of them) without needing any of those capabilities.
 vi.mock('./hooks/useCamera', () => ({
   useCamera: () => ({
     videoRef: { current: null },
@@ -22,6 +23,13 @@ vi.mock('./hooks/useFrameCapture', () => ({
     isFocused: true,
     lastSharpness: 200,
     captureNow: () => 'ZmFrZS1pbWFnZQ==',
+  }),
+}));
+
+vi.mock('./hooks/useReliabilityApi', () => ({
+  useReliabilityApi: () => ({
+    isReliable: true,
+    checking: false,
   }),
 }));
 

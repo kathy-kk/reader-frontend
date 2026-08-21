@@ -51,7 +51,8 @@ faithfully tested with real data instead:
 - **`src/components/CaptureStatusHint.test.tsx`** — confirms the pill is hidden while idle, shows the spinner (no score) while processing, and shows `score/threshold` for both the focused and blurry states.
 - **`src/components/ExitButton.test.tsx`** — confirms it's only rendered in the watching phase (hidden idle/processing) and that tapping it fires `onExit`.
 - **`src/components/CameraView.test.tsx`** — pre-fills the canvas with a real pixel, toggles `active` to false, and confirms via `getImageData` that it's actually cleared (transparent alpha), not just that no error was thrown.
-- **`src/App.test.tsx`** — mocks `useCamera`/`useFrameCapture` (real getUserMedia/video decoding aren't available outside a browser) and mocks `fetch`, then drives the actual UI: Start reading → button hides itself, "Exit" (top-left) appears → Send → text renders, "Exit" still the only way back → press it → text is gone, back to "Start reading". Caught a real bug earlier in this flow: `toggleCapture` only called `useReadingApi`'s `reset()` when audio happened to be playing, so text-only results lingered on screen after ending the session.
+- **`src/hooks/useReliabilityApi.test.ts`** — mocks `../lib/captureFrame` (same jsdom video-decoding limitation as elsewhere) and `fetch` to test the polling hook: doesn't poll while disabled, POSTs to `/api/v1/reliable` with the encoded frame as soon as enabled, reports the backend's `reliable` flag both ways, survives a failed/rejected request without throwing, and resets to not-reliable when disabled again. One flakiness lesson worth keeping in mind for hooks like this: `isReliable` defaults to `false`, so `waitFor(() => isReliable === false)` can resolve trivially *before* the mocked fetch even settles — the error-path tests wait on the fetch mock's call count and `checking` flipping back off first, not on `isReliable` alone.
+- **`src/App.test.tsx`** — mocks `useCamera`/`useFrameCapture`/`useReliabilityApi` (none of what they need — real getUserMedia, video decoding, or a live network poll — is available/desirable in a test) and mocks `fetch`, then drives the actual UI: Start reading → button hides itself, "Exit" (top-left) appears → Send → text renders, "Exit" still the only way back → press it → text is gone, back to "Start reading". Caught a real bug earlier in this flow: `toggleCapture` only called `useReadingApi`'s `reset()` when audio happened to be playing, so text-only results lingered on screen after ending the session.
 
 `src/test/loadFixtureImage.ts` is the shared helper the first two use to
 decode the fixture onto a real canvas.
@@ -63,7 +64,7 @@ decode the fixture onto a real canvas.
 - **`hooks/useFrameCapture.ts`** — every ~500ms, downscales a frame so its longer edge is 1200px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled) and scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`) to drive the live `isFocused` hint. Exposes `captureNow()`, which grabs + encodes whatever's on screen at the moment it's called.
 - **`hooks/useReadingApi.ts`** — POSTs `{image}` to the backend's `/api/v1/extract` and awaits `{text, audioUrl}` (or `{error}`) in the same request/response. No persistent connection, no push-back plumbing, no per-message size limit to design around — a plain REST call, so `App.tsx` knows exactly when it starts and ends by just awaiting `sendFrame`.
 - **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: live focus hint ("Looks good — tap Send" / "Hold steady over the text", with the live sharpness shown as `score/threshold`, e.g. `(38/50)`, so the reader knows the actual trigger point, not just their current number) while watching, or a spinner ("Reading…") once Send has been pressed and `App.tsx` is awaiting the response. Hidden entirely when not capturing.
-- **`components/SendButton.tsx`** — only actually rendered (not just disabled) when *all* of: watching phase, `isFocused` is true ("Looks good", not "Hold steady"), and no previous result's audio is still playing. So the button itself is the hard gate — press it and the frame is, by construction, in focus, network-idle, and not stepping on playback.
+- **`components/SendButton.tsx`** — only actually rendered (not just disabled) when *all* of: watching phase, `ready` is true (both the sharpness *and* backend OCR-reliability checks below have passed), and no previous result's audio is still playing. So the button itself is the hard gate — press it and the frame is, by construction, in focus, OCR-reliable, network-idle, and not stepping on playback.
 - **`components/CaptureToggleButton.tsx`** — "Start reading" only, in the bottom `.controls` bar next to `SendButton`. Hides itself the moment capturing begins and stays hidden for the rest of the session — no "Back"/"Stop" state at all here anymore, precisely because that label used to sit right next to `SendButton`, the exact spot most likely to catch an accidental tap.
 - **`components/ExitButton.tsx`** — a small arrow button fixed to the top-left of the screen, deliberately far from the bottom controls. This is the *only* way to end the session once capturing starts, calling the same `toggleCapture` handler as the old bottom-button click did.
 - **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl` (a presigned S3 URL — the backend synthesizes speech via Polly, uploads it to S3, and hands back a URL, so the browser fetches/streams it directly). Reports play/pause/ended back up via `onAudioPlayingChange`.
@@ -97,6 +98,48 @@ so `App.tsx` can pass the same value to both the hook and
 device readings if it feels wrong: point the camera at text you can and
 can't actually read, watch the live score in the pill, and adjust from
 that rather than guessing.
+
+### Two-stage readiness: sharpness, then backend OCR reliability
+
+Sharpness alone isn't a reliable proxy for "will Textract actually read
+this" — a frame can look sharp per Laplacian variance while still OCRing
+poorly (low contrast, odd lighting, a non-text subject in frame). Once
+sharpness passes, `App.tsx` enables a second check via
+**`hooks/useReliabilityApi.ts`**, which polls the backend's
+`POST /api/v1/reliable` — a dedicated Lambda
+(`reading` repo's `src/lambda/textReliableHandler.ts`) that runs the *same*
+Textract `DetectDocumentText` call `textExtractHandler` uses for the real
+extraction, but only to read its per-word `Confidence` field — no second
+OCR engine, no Polly call, no S3 upload. It's reliable when average
+confidence is above 70 *and* fewer than 30% of individual words are below
+60 confidence; the word-ratio half matters on its own — a page with one
+bold, easy heading (95%) and a paragraph of genuinely blurry body text
+(40%) can still average above 70, and the ratio check is what catches
+that case the average alone would miss.
+
+This replaced an earlier version that ran the same check with
+[tesseract.js](https://github.com/naptha/tesseract.js) **client-side**,
+reverted for being too slow on real phone hardware — real OCR is
+CPU-heavy work, and a phone's CPU is a lot weaker than a laptop's. Moving
+the OCR itself to the backend (Textract, not Tesseract) trades that for
+network round-trip time instead, which in practice is the better trade:
+Textract typically responds in well under a second, this endpoint does no
+Polly/S3 work to add latency, and the phone's own CPU/battery stay
+untouched.
+
+`App.tsx` combines both into `isReadyToSend = isFocused && isTextReliable`,
+which is what actually drives `SendButton` (its prop is named `ready`, not
+`isFocused`, to reflect that it's the combined signal) and the hint pill's
+four watching-phase states: blurry (`Hold steady... (38/50)`) → sharp but
+still checking (`Checking text clarity…`) → sharp but the backend came
+back unreliable (`Text unclear — try repositioning`) → both checks passed
+(`Looks good — tap Send (62/50)`).
+
+`useReliabilityApi` mirrors `useFrameCapture`'s "never overlap" guard (an
+in-flight ref skips a tick entirely if the previous check hasn't resolved
+yet) and is gated on `isFocused`, same as before — no point polling a
+frame already known to be blurry. Checked every ~2s, much slower than the
+~500ms sharpness sampling, since this one's a real network request.
 
 ### Why REST instead of WebSocket
 
