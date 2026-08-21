@@ -263,6 +263,9 @@ describe('App', () => {
     // The preview greys out (CameraView's `frozen` prop) any time capture
     // is actually paused, not just while a request is in flight or staled.
     expect(container.querySelector('canvas')).toHaveClass('camera-canvas--frozen');
+    // Top panel says so too, rather than showing a stale/misleading
+    // readiness hint (the mocks report isFocused/isTextReliable true).
+    expect(screen.getByText('Playing audio — capture paused')).toBeInTheDocument();
 
     fireEvent.pause(audioEl!);
 
@@ -271,5 +274,6 @@ describe('App', () => {
       expect(lastCaptureCall.enabled).toBe(true);
     });
     expect(container.querySelector('canvas')).not.toHaveClass('camera-canvas--frozen');
+    expect(screen.queryByText('Playing audio — capture paused')).not.toBeInTheDocument();
   });
 });

@@ -63,7 +63,8 @@
 }
 
 .status-hint--processing,
-.status-hint--checking {
+.status-hint--checking,
+.status-hint--paused {
   background: rgba(148, 163, 184, 0.18);
   border: 1px solid rgba(148, 163, 184, 0.5);
   color: #e2e8f0;

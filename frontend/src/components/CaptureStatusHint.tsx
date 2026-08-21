@@ -13,12 +13,15 @@ interface CaptureStatusHintProps {
   isTextReliable: boolean;
   /** True while a reliability check request is actually in flight. */
   checkingText: boolean;
+  /** True while the previous result's audio is playing — capture/checking is paused for this too (see App.tsx), so the hint should say so rather than showing a stale/misleading readiness state. */
+  playingAudio: boolean;
 }
 
 /**
  * Floating pill over the camera view telling the reader what's happening:
  * hidden while idle, a live readiness hint (advisory, not a gate) while
- * watching, or a spinner once the Send button has been pressed and we're
+ * watching, a distinct "capture paused" hint while the result audio is
+ * playing, or a spinner once the Send button has been pressed and we're
  * waiting on the backend. Readiness is two checks in sequence — sharpness
  * first (cheap, continuous, client-side), then OCR reliability (a backend
  * call, only once sharp) — so the hint has four distinct states while
@@ -31,6 +34,7 @@ export function CaptureStatusHint({
   focusThreshold,
   isTextReliable,
   checkingText,
+  playingAudio,
 }: CaptureStatusHintProps) {
   if (phase === 'idle') return null;
 
@@ -39,6 +43,19 @@ export function CaptureStatusHint({
       <div className="status-hint status-hint--processing">
         <span className="status-hint-spinner" />
         Reading…
+      </div>
+    );
+  }
+
+  // Checked before the readiness states below: while audio is playing,
+  // isFocused/isTextReliable can still read "ready" (App.tsx keeps them
+  // sticky), but nothing is actually being sampled right now — showing a
+  // readiness hint here would be misleading, not just stale.
+  if (playingAudio) {
+    return (
+      <div className="status-hint status-hint--paused">
+        <span className="status-hint-dot" />
+        Playing audio — capture paused
       </div>
     );
   }

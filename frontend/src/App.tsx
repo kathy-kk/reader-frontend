@@ -176,6 +176,7 @@ export default function App() {
         focusThreshold={DEFAULT_FOCUS_THRESHOLD}
         isTextReliable={staled || isTextReliable}
         checkingText={checkingText}
+        playingAudio={playingAudio}
       />
       <ExitButton phase={phase} onExit={toggleCapture} />
 
