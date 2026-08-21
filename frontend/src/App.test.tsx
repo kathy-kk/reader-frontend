@@ -1,12 +1,16 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from './App';
+import { useFrameCapture } from './hooks/useFrameCapture';
+import { useReliabilityApi } from './hooks/useReliabilityApi';
 
 // useCamera/useFrameCapture touch real getUserMedia + video decoding, and
 // useReliabilityApi would poll a real network endpoint on an interval —
 // none of that is available/desirable in a test, so all three are mocked
 // here to exercise App.tsx's own wiring (the actual bugs live there, not
-// in any of them) without needing any of those capabilities.
+// in any of them) without needing any of those capabilities. Both are
+// vi.fn() (rather than plain object mocks) so tests can also inspect what
+// `enabled` App.tsx passed them on their most recent call.
 vi.mock('./hooks/useCamera', () => ({
   useCamera: () => ({
     videoRef: { current: null },
@@ -19,24 +23,31 @@ vi.mock('./hooks/useCamera', () => ({
 
 vi.mock('./hooks/useFrameCapture', () => ({
   DEFAULT_FOCUS_THRESHOLD: 50,
-  useFrameCapture: () => ({
+  useFrameCapture: vi.fn(() => ({
     isFocused: true,
     lastSharpness: 200,
     captureNow: () => 'ZmFrZS1pbWFnZQ==',
-  }),
+  })),
 }));
 
 vi.mock('./hooks/useReliabilityApi', () => ({
-  useReliabilityApi: () => ({
+  useReliabilityApi: vi.fn(() => ({
     isReliable: true,
     checking: false,
-  }),
+    lastCheckedFrame: null,
+  })),
 }));
 
 describe('App', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.stubEnv('VITE_EXTRACT_API_URL', 'https://example.execute-api.ap-southeast-2.amazonaws.com');
+    vi.mocked(useFrameCapture).mockReturnValue({
+      isFocused: true,
+      lastSharpness: 200,
+      captureNow: () => 'ZmFrZS1pbWFnZQ==',
+    });
+    vi.mocked(useReliabilityApi).mockReturnValue({ isReliable: true, checking: false, lastCheckedFrame: null });
   });
 
   it('hides "Start reading" and shows ExitButton once capturing, before or after a result exists', async () => {
@@ -81,5 +92,184 @@ describe('App', () => {
 
     expect(screen.queryByText('Once upon a time...')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start reading' })).toBeInTheDocument();
+  });
+
+  it('stales the preview (shows Recapture) once a frame becomes ready to send', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+
+    // Mocks report ready (focused + reliable) from the first render, so
+    // staling fires as soon as capturing starts.
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('pauses frame capture and reliability polling once the preview has staled', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    // Staled — both hooks should now be disabled, not still sampling/polling
+    // behind the frozen preview.
+    await waitFor(() => {
+      const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+      expect(lastCaptureCall.enabled).toBe(false);
+    });
+    const lastReliabilityCall = vi.mocked(useReliabilityApi).mock.calls.at(-1)![0];
+    expect(lastReliabilityCall.enabled).toBe(false);
+
+    // Send still shows — readiness stays sticky off `staled` itself, not
+    // the (now paused, and for useReliabilityApi reset-to-false) raw hook
+    // output.
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('resumes frame capture once Recapture is tapped', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recapture' }));
+
+    await waitFor(() => {
+      const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+      expect(lastCaptureCall.enabled).toBe(true);
+    });
+  });
+
+  it('un-stales (hides Recapture) without sending or ending the session when Recapture is tapped', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recapture' }));
+
+    expect(screen.queryByRole('button', { name: 'Recapture' })).not.toBeInTheDocument();
+    // Still capturing — Recapture doesn't end the session.
+    expect(screen.getByRole('button', { name: 'Exit' })).toBeInTheDocument();
+  });
+
+  it('un-stales (hides Recapture) once Send is pressed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
+    }));
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => screen.getByText('Once upon a time...'));
+    expect(screen.queryByRole('button', { name: 'Recapture' })).not.toBeInTheDocument();
+  });
+
+  it('sends the exact frame the backend confirmed reliable (lastCheckedFrame), not a fresh live capture', async () => {
+    // The reliability check verified this specific frame — Send should
+    // transmit exactly these bytes, not whatever captureNow() would see if
+    // called again later (which could easily be a different, blurrier
+    // frame if the camera moved during the staled window).
+    vi.mocked(useReliabilityApi).mockReturnValue({
+      isReliable: true,
+      checking: false,
+      lastCheckedFrame: 'VkVSSUZJRURfUkVMSUFCTEU=',
+    });
+    const captureNow = vi.fn().mockReturnValue('TElWRV9DQVBUVVJF'); // should never be used
+    vi.mocked(useFrameCapture).mockReturnValue({ isFocused: true, lastSharpness: 200, captureNow });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => screen.getByText('Once upon a time...'));
+
+    const [, options] = fetchMock.mock.calls[0];
+    expect(JSON.parse(options.body)).toEqual({ image: 'VkVSSUZJRURfUkVMSUFCTEU=' });
+  });
+
+  it('falls back to captureNow() staged at stale-time when lastCheckedFrame is unavailable', async () => {
+    vi.mocked(useReliabilityApi).mockReturnValue({ isReliable: true, checking: false, lastCheckedFrame: null });
+    // Simulates drift if Send re-captured live instead of reusing what was
+    // staged: the first call (at staling time) sees a sharp frame, a later
+    // call would see a blurrier one because the camera moved meanwhile.
+    const captureNow = vi.fn()
+      .mockReturnValueOnce('U0hBUlBfRlJBTUU=') // staged at the moment it went ready
+      .mockReturnValue('QkxVUlJZX0ZSQU1F'); // any later call would see this instead
+    vi.mocked(useFrameCapture).mockReturnValue({ isFocused: true, lastSharpness: 200, captureNow });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Recapture' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => screen.getByText('Once upon a time...'));
+
+    const [, options] = fetchMock.mock.calls[0];
+    expect(JSON.parse(options.body)).toEqual({ image: 'U0hBUlBfRlJBTUU=' });
+  });
+
+  it('disables frame capture and reliability checking while the result audio is playing', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: 'Once upon a time...', audioUrl: 'https://example-bucket.s3.amazonaws.com/audio/a.mp3' }),
+    }));
+
+    const { container } = render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => screen.getByText('Once upon a time...'));
+
+    const audioEl = container.querySelector('audio');
+    expect(audioEl).not.toBeNull();
+    fireEvent.play(audioEl!);
+
+    await waitFor(() => {
+      const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+      expect(lastCaptureCall.enabled).toBe(false);
+    });
+    const lastReliabilityCall = vi.mocked(useReliabilityApi).mock.calls.at(-1)![0];
+    expect(lastReliabilityCall.enabled).toBe(false);
+    // The preview greys out (CameraView's `frozen` prop) any time capture
+    // is actually paused, not just while a request is in flight or staled.
+    expect(container.querySelector('canvas')).toHaveClass('camera-canvas--frozen');
+
+    fireEvent.pause(audioEl!);
+
+    await waitFor(() => {
+      const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+      expect(lastCaptureCall.enabled).toBe(true);
+    });
+    expect(container.querySelector('canvas')).not.toHaveClass('camera-canvas--frozen');
   });
 });

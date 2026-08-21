@@ -12,7 +12,14 @@ interface UseReliabilityApiOptions {
   enabled: boolean;
   /** How often to re-check while enabled. */
   intervalMs?: number;
-  /** Downscaled smaller than the final Send capture (1200px) — this is a rough gate, not the image actually sent for the real extract, so a smaller/faster image is fine. */
+  /**
+   * Downscaled smaller than useFrameCapture's default (1200px) for a
+   * faster round-trip. Used to be "just a rough gate" with a separate,
+   * higher-res frame re-captured for the real Send — but App.tsx now
+   * stages *this exact frame* (via `lastCheckedFrame`) once it comes back
+   * reliable, so what's actually sent is precisely what was verified, not
+   * a fresh capture that might not match anymore.
+   */
   maxWidth?: number;
 }
 
@@ -36,11 +43,18 @@ export function useReliabilityApi({
 }: UseReliabilityApiOptions) {
   const [isReliable, setIsReliable] = useState(false);
   const [checking, setChecking] = useState(false);
+  // The exact base64 JPEG that the backend actually confirmed reliable —
+  // set in lockstep with `isReliable` turning true. App.tsx stages *this*
+  // for Send rather than re-capturing live, so what's sent is the same
+  // bytes the backend already verified, not a fresh frame the camera might
+  // have drifted onto in the meantime.
+  const [lastCheckedFrame, setLastCheckedFrame] = useState<string | null>(null);
   const inFlightRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !baseApiUrl) {
       setIsReliable(false);
+      setLastCheckedFrame(null);
       return;
     }
 
@@ -65,15 +79,19 @@ export function useReliabilityApi({
         if (!response.ok) {
           console.warn('[useReliabilityApi] check failed', { status: response.status });
           setIsReliable(false);
+          setLastCheckedFrame(null);
           return;
         }
 
         const data: { reliable?: boolean; confidence?: number; wordCount?: number } = await response.json();
         console.debug('[useReliabilityApi] check', data);
-        setIsReliable(Boolean(data.reliable));
+        const reliable = Boolean(data.reliable);
+        setIsReliable(reliable);
+        setLastCheckedFrame(reliable ? imageBase64 : null);
       } catch (err) {
         console.error('[useReliabilityApi] network error', err);
         setIsReliable(false);
+        setLastCheckedFrame(null);
       } finally {
         inFlightRef.current = false;
         setChecking(false);
@@ -85,5 +103,5 @@ export function useReliabilityApi({
     return () => window.clearInterval(id);
   }, [enabled, baseApiUrl, videoRef, intervalMs, maxWidth]);
 
-  return { isReliable, checking };
+  return { isReliable, checking, lastCheckedFrame };
 }

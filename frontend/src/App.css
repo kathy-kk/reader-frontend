@@ -23,7 +23,7 @@
 }
 
 .camera-canvas--frozen {
-  filter: brightness(0.6) saturate(0.7);
+  filter: grayscale(1) brightness(0.7);
 }
 
 .status-hint {
@@ -146,6 +146,21 @@
 }
 
 .send-button:active {
+  transform: scale(0.97);
+}
+
+.recapture-button {
+  padding: 14px 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(0, 0, 0, 0.4);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+
+.recapture-button:active {
   transform: scale(0.97);
 }
 

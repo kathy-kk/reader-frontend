@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCamera } from './hooks/useCamera';
 import { useReadingApi } from './hooks/useReadingApi';
 import { useFrameCapture, DEFAULT_FOCUS_THRESHOLD } from './hooks/useFrameCapture';
@@ -8,6 +8,7 @@ import { CaptureStatusHint } from './components/CaptureStatusHint';
 import { CaptureToggleButton } from './components/CaptureToggleButton';
 import { ExitButton } from './components/ExitButton';
 import { SendButton } from './components/SendButton';
+import { RecaptureButton } from './components/RecaptureButton';
 import { ResultPanel } from './components/ResultPanel';
 import { deriveCapturePhase } from './lib/capturePhase';
 import './App.css';
@@ -20,12 +21,37 @@ export default function App() {
   const [capturing, setCapturing] = useState(false);
   const [awaitingResult, setAwaitingResult] = useState(false);
   const [playingAudio, setPlayingAudio] = useState(false);
+  // Sticks once a frame becomes ready to send (see the effect below) so the
+  // preview holds still for review instead of continuing to live-update.
+  // Cleared by Recapture, by sending, or by ending the session — never by
+  // the readiness checks alone, so a moment's hand-shake right after
+  // staling doesn't yank the frozen preview out from under the reader.
+  const [staled, setStaled] = useState(false);
+  // The exact frame staged at the moment staling kicks in (see the effect
+  // below, which prefers useReliabilityApi's `lastCheckedFrame` — the
+  // literal bytes the backend already confirmed reliable) — Send reuses
+  // these rather than re-capturing live, so what actually gets sent always
+  // matches what was verified. Without this, captureNow() read straight
+  // from the still-live <video> element at click-time; since staling also
+  // pauses the checking loop (nothing left to warn the reader the live
+  // camera has drifted), a hand-shake during the staled window meant Send
+  // silently shipped a blurrier, unverified frame instead.
+  const stagedFrameRef = useRef<string | null>(null);
+  // Mirrors `staled` for the staging effect below to read without being a
+  // reactive dependency of it — see that effect's comment for why.
+  const staledRef = useRef(false);
 
   const ready = cameraStatus === 'ready';
 
+  // Also paused while the previous result's audio is playing, or once the
+  // preview has staled — nothing left to capture/check once a frame is
+  // already locked in for review, and it saves the network/CPU cost of
+  // sampling and polling for no reason (this used to keep running behind
+  // the frozen preview, a real bug: the reliability endpoint kept getting
+  // hit every ~2s even though nothing on screen was changing).
   const { isFocused, lastSharpness, captureNow } = useFrameCapture({
     videoRef,
-    enabled: capturing && ready && !awaitingResult,
+    enabled: capturing && ready && !awaitingResult && !playingAudio && !staled,
     focusThreshold: DEFAULT_FOCUS_THRESHOLD,
   });
 
@@ -33,13 +59,46 @@ export default function App() {
   // confidence (Textract), polled over the network rather than run
   // on-device. Only enabled once already sharpness-focused — no point
   // checking a frame already known to be blurry.
-  const { isReliable: isTextReliable, checking: checkingText } = useReliabilityApi({
+  const { isReliable: isTextReliable, checking: checkingText, lastCheckedFrame } = useReliabilityApi({
     videoRef,
     baseApiUrl: EXTRACT_API_URL,
-    enabled: capturing && ready && !awaitingResult && isFocused,
+    enabled: capturing && ready && !awaitingResult && !playingAudio && !staled && isFocused,
   });
 
-  const isReadyToSend = isFocused && isTextReliable;
+  // Once staled, both hooks above are paused — and useReliabilityApi
+  // explicitly resets isReliable to false whenever it's disabled (correct
+  // for "the camera moved off text", wrong here). So readiness is sticky
+  // off `staled` itself rather than the raw (now-frozen/reset) hook
+  // outputs: a frame that was ready enough to stale stays displayed as
+  // ready until Recapture/Send/Exit says otherwise.
+  const isReadyToSend = staled || (isFocused && isTextReliable);
+
+  useEffect(() => {
+    staledRef.current = staled;
+  }, [staled]);
+
+  // One-way trigger: staling only ever turns on here. Recapture/Send/Exit
+  // are the only things that turn it back off (below), so a frame doesn't
+  // un-stale on its own the instant sharpness or reliability flickers. This
+  // deliberately does NOT list `staled` itself as a dependency — reading it
+  // reactively would make this effect re-run the instant Recapture clears
+  // it (still `isReadyToSend`, since that resolves live-focus timing is a
+  // touch behind), immediately re-staling and undoing the tap. `staledRef`
+  // lets it check "already staled" without being retriggered by that same
+  // flag's own transitions.
+  //
+  // Also stages the frame right now, at the instant it's ready — prefers
+  // `lastCheckedFrame` (the exact bytes the backend already confirmed
+  // reliable) so what Send transmits later is precisely what was verified,
+  // not a fresh re-capture that could've drifted in the meantime. Only
+  // falls back to a live captureNow() if that's somehow unavailable.
+  useEffect(() => {
+    if (!isReadyToSend || staledRef.current) return;
+    const frame = lastCheckedFrame ?? captureNow();
+    if (!frame) return; // video not actually ready yet — stay live, try again next tick
+    stagedFrameRef.current = frame;
+    setStaled(true);
+  }, [isReadyToSend, lastCheckedFrame, captureNow]);
 
   const phase = deriveCapturePhase({ capturing, ready, awaitingResult });
 
@@ -55,6 +114,8 @@ export default function App() {
       setCapturing(false);
       setAwaitingResult(false);
       setPlayingAudio(false);
+      setStaled(false);
+      stagedFrameRef.current = null;
       reset();
       return;
     }
@@ -62,31 +123,48 @@ export default function App() {
     setCapturing(true);
   };
 
-  // User-triggered send: grabs whatever's on screen right now and POSTs
-  // it. Freezes the preview and shows a spinner for the duration of the
+  // User-triggered send: transmits the frame staged when the preview
+  // staled (see the effect above) — exactly what's frozen on screen, not
+  // whatever the live camera happens to see at the moment of the tap.
+  // Falls back to a fresh live capture only for the rare race where Send
+  // somehow renders a tick before staging has caught up.
+  // Freezes the preview and shows a spinner for the duration of the
   // request. SendButton itself gates on isReadyToSend (only rendered once
   // both readiness checks pass), so by the time this fires the frame
   // should be sharp and OCR-reliable.
   const handleSend = async () => {
-    const base64Jpeg = captureNow();
+    const base64Jpeg = stagedFrameRef.current ?? captureNow();
     if (!base64Jpeg) return; // camera not ready yet
 
+    setStaled(false);
+    stagedFrameRef.current = null;
     setAwaitingResult(true);
     await sendFrame(base64Jpeg);
     setAwaitingResult(false);
+  };
+
+  // "Not this one" — drop the staled preview and go back to a live feed
+  // without sending anything or ending the session.
+  const handleRecapture = () => {
+    stagedFrameRef.current = null;
+    setStaled(false);
   };
 
   return (
     <div className="app">
       {/* Hidden — only used as the pixel source for the preview canvas and frame capture. */}
       <video ref={videoRef} className="camera-source" playsInline muted autoPlay />
-      <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult} />
+      {/* Frozen (and greyed, via CameraView) whenever capture/checking is
+          paused: a request in flight, the preview staled, or the result
+          audio playing — not just "in flight", so the visual always
+          matches whether anything is actually being sampled right now. */}
+      <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult || staled || playingAudio} />
       <CaptureStatusHint
         phase={phase}
-        isFocused={isFocused}
+        isFocused={staled || isFocused}
         sharpness={lastSharpness}
         focusThreshold={DEFAULT_FOCUS_THRESHOLD}
-        isTextReliable={isTextReliable}
+        isTextReliable={staled || isTextReliable}
         checkingText={checkingText}
       />
       <ExitButton phase={phase} onExit={toggleCapture} />
@@ -94,6 +172,7 @@ export default function App() {
       <div className="controls">
         <CaptureToggleButton capturing={capturing} onToggle={toggleCapture} />
         <SendButton phase={phase} ready={isReadyToSend} playingAudio={playingAudio} onSend={handleSend} />
+        <RecaptureButton visible={staled} onRecapture={handleRecapture} />
       </div>
 
       {cameraError && <p className="banner-error">Camera error: {cameraError}</p>}

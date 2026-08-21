@@ -51,8 +51,9 @@ faithfully tested with real data instead:
 - **`src/components/CaptureStatusHint.test.tsx`** — confirms the pill is hidden while idle, shows the spinner (no score) while processing, and shows `score/threshold` for both the focused and blurry states.
 - **`src/components/ExitButton.test.tsx`** — confirms it's only rendered in the watching phase (hidden idle/processing) and that tapping it fires `onExit`.
 - **`src/components/CameraView.test.tsx`** — pre-fills the canvas with a real pixel, toggles `active` to false, and confirms via `getImageData` that it's actually cleared (transparent alpha), not just that no error was thrown.
-- **`src/hooks/useReliabilityApi.test.ts`** — mocks `../lib/captureFrame` (same jsdom video-decoding limitation as elsewhere) and `fetch` to test the polling hook: doesn't poll while disabled, POSTs to `/api/v1/reliable` with the encoded frame as soon as enabled, reports the backend's `reliable` flag both ways, survives a failed/rejected request without throwing, and resets to not-reliable when disabled again. One flakiness lesson worth keeping in mind for hooks like this: `isReliable` defaults to `false`, so `waitFor(() => isReliable === false)` can resolve trivially *before* the mocked fetch even settles — the error-path tests wait on the fetch mock's call count and `checking` flipping back off first, not on `isReliable` alone.
-- **`src/App.test.tsx`** — mocks `useCamera`/`useFrameCapture`/`useReliabilityApi` (none of what they need — real getUserMedia, video decoding, or a live network poll — is available/desirable in a test) and mocks `fetch`, then drives the actual UI: Start reading → button hides itself, "Exit" (top-left) appears → Send → text renders, "Exit" still the only way back → press it → text is gone, back to "Start reading". Caught a real bug earlier in this flow: `toggleCapture` only called `useReadingApi`'s `reset()` when audio happened to be playing, so text-only results lingered on screen after ending the session.
+- **`src/components/RecaptureButton.test.tsx`** — confirms it's absent when not staled, present when staled, and calls `onRecapture` when tapped.
+- **`src/hooks/useReliabilityApi.test.ts`** — mocks `../lib/captureFrame` (same jsdom video-decoding limitation as elsewhere) and `fetch` to test the polling hook: doesn't poll while disabled, POSTs to `/api/v1/reliable` with the encoded frame as soon as enabled, reports the backend's `reliable` flag both ways plus the exact `lastCheckedFrame` bytes on success (`null` on a false/failed/network-error result), survives a failed/rejected request without throwing, and resets both `isReliable` and `lastCheckedFrame` when disabled again. One flakiness lesson worth keeping in mind for hooks like this: `isReliable` defaults to `false`, so `waitFor(() => isReliable === false)` can resolve trivially *before* the mocked fetch even settles — the error-path tests wait on the fetch mock's call count and `checking` flipping back off first, not on `isReliable` alone.
+- **`src/App.test.tsx`** — mocks `useCamera`/`useFrameCapture`/`useReliabilityApi` (none of what they need — real getUserMedia, video decoding, or a live network poll — is available/desirable in a test) as `vi.fn()`s (not plain objects) so tests can also inspect what `enabled` App.tsx passed on the latest call, and mocks `fetch`, then drives the actual UI: Start reading → button hides itself, "Exit" (top-left) appears → Send → text renders, "Exit" still the only way back → press it → text is gone, back to "Start reading". Also covers: the preview stales (Recapture appears) as soon as a frame is ready; staling pauses both readiness hooks while keeping Send visible; Recapture resumes them and un-stales without sending or ending the session; Send un-stales too; firing `play`/`pause` on the result `<audio>` element flips both hooks' `enabled` off/on; and — the frame-drift fix — Send transmits `useReliabilityApi`'s `lastCheckedFrame` when available, falling back to whatever was staged via `captureNow()` at stale-time otherwise, never a fresh live re-capture. Caught two real bugs in this flow: `toggleCapture` only called `useReadingApi`'s `reset()` when audio happened to be playing (so text-only results lingered after ending the session), and Send re-capturing live at click-time instead of reusing the staged/verified frame (so a hand-shake during the staled window could silently ship a blurrier, unverified frame).
 
 `src/test/loadFixtureImage.ts` is the shared helper the first two use to
 decode the fixture onto a real canvas.
@@ -60,13 +61,14 @@ decode the fixture onto a real canvas.
 ## How it works
 
 - **`hooks/useCamera.ts`** — requests the back camera (`facingMode: environment`) via `getUserMedia`.
-- **`components/CameraView.tsx`** — draws the live video onto a `<canvas>` every animation frame and overlays a focus guide box. Accepts a `frozen` prop that pauses copying new video frames in (leaving the last one on screen, dimmed) while a request is in flight. When `active` goes false (session ended), clears the canvas outright — otherwise it'd sit on a freeze-frame of the last thing seen instead of looking like idle.
+- **`components/CameraView.tsx`** — draws the live video onto a `<canvas>` every animation frame and overlays a focus guide box. Accepts a `frozen` prop that pauses copying new video frames in (leaving the last one on screen, greyed out via `.camera-canvas--frozen`'s `grayscale(1) brightness(0.7)` filter) whenever capture is actually paused — a request in flight, the preview staled, *or* the result audio playing (`App.tsx` passes `awaitingResult || staled || playingAudio`, matching the same conditions gating `useFrameCapture`/`useReliabilityApi`'s `enabled`, so the visual always tracks whether anything's actually being sampled). When `active` goes false (session ended), clears the canvas outright — otherwise it'd sit on a freeze-frame of the last thing seen instead of looking like idle.
 - **`hooks/useFrameCapture.ts`** — every ~500ms, downscales a frame so its longer edge is 1200px (`lib/captureFrame.ts` — scales against `max(videoWidth, videoHeight)`, not just width, so portrait captures actually get downscaled) and scores it with a Laplacian-variance sharpness check (`lib/sharpness.ts`) to drive the live `isFocused` hint. Exposes `captureNow()`, which grabs + encodes whatever's on screen at the moment it's called.
 - **`hooks/useReadingApi.ts`** — POSTs `{image}` to the backend's `/api/v1/extract` and awaits `{text, audioUrl}` (or `{error}`) in the same request/response. No persistent connection, no push-back plumbing, no per-message size limit to design around — a plain REST call, so `App.tsx` knows exactly when it starts and ends by just awaiting `sendFrame`.
 - **`components/CaptureStatusHint.tsx`** — floating pill over the camera view: live focus hint ("Looks good — tap Send" / "Hold steady over the text", with the live sharpness shown as `score/threshold`, e.g. `(38/50)`, so the reader knows the actual trigger point, not just their current number) while watching, or a spinner ("Reading…") once Send has been pressed and `App.tsx` is awaiting the response. Hidden entirely when not capturing.
 - **`components/SendButton.tsx`** — only actually rendered (not just disabled) when *all* of: watching phase, `ready` is true (both the sharpness *and* backend OCR-reliability checks below have passed), and no previous result's audio is still playing. So the button itself is the hard gate — press it and the frame is, by construction, in focus, OCR-reliable, network-idle, and not stepping on playback.
 - **`components/CaptureToggleButton.tsx`** — "Start reading" only, in the bottom `.controls` bar next to `SendButton`. Hides itself the moment capturing begins and stays hidden for the rest of the session — no "Back"/"Stop" state at all here anymore, precisely because that label used to sit right next to `SendButton`, the exact spot most likely to catch an accidental tap.
 - **`components/ExitButton.tsx`** — a small arrow button fixed to the top-left of the screen, deliberately far from the bottom controls. This is the *only* way to end the session once capturing starts, calling the same `toggleCapture` handler as the old bottom-button click did.
+- **`components/RecaptureButton.tsx`** — only rendered while `App.tsx`'s `staled` flag is true (see below). Sits in the `.controls` bar next to `SendButton` — a "not this one" escape hatch that drops the staled preview and returns to a live feed without sending anything or ending the session.
 - **`components/ResultPanel.tsx`** — renders the extracted text and points an `<audio>` element straight at `result.audioUrl` (a presigned S3 URL — the backend synthesizes speech via Polly, uploads it to S3, and hands back a URL, so the browser fetches/streams it directly). Reports play/pause/ended back up via `onAudioPlayingChange`.
 
 `App.tsx` tracks two flags around `handleSend` (which calls `captureNow()`
@@ -75,7 +77,65 @@ and `playingAudio` (driven by `ResultPanel`'s `onAudioPlayingChange`, so it
 spans the *entire* playback, not just the network round trip). Both feed
 into whether `SendButton` renders, so it stays hidden through processing
 *and* through the audio actually being read aloud — not just while the
-`fetch` is in flight.
+`fetch` is in flight. `playingAudio` also disables both `useFrameCapture`
+and `useReliabilityApi` (their `enabled` flags gain a `&& !playingAudio`
+clause) — there's nothing to capture while the reader is just listening,
+so sampling frames and polling the reliability endpoint would just waste
+battery/network for no reason.
+
+### Staling the preview, and Recapture
+
+Historically the camera preview stayed live right up until the moment
+Send was actually pressed — the frame that got sent was whatever happened
+to be on screen at that instant, which the reader had no real chance to
+confirm. `App.tsx` now tracks a `staled` flag: a `useEffect` watching
+`isReadyToSend` sets it to `true` the moment a frame passes both readiness
+checks, and `CameraView`'s `frozen` prop becomes `awaitingResult ||
+staled` — so the preview freezes on that exact frame the instant it's
+ready, giving the reader something concrete to react to instead of a
+continuously-shifting live feed.
+
+This is deliberately one-directional: `staled` only ever gets set to
+`true` by that effect. It's cleared in exactly three places — pressing
+**Recapture** (`RecaptureButton`, "not this one," back to a live feed),
+pressing **Send** (committing to that frame, `awaitingResult` immediately
+takes over freezing the preview through the request), or ending the
+session via `ExitButton`/`CaptureToggleButton`. It is *not* cleared just
+because `isFocused`/`isTextReliable` happen to flicker false afterward —
+otherwise a moment's hand-shake right after staling would yank the frozen
+preview away before the reader even had a chance to look at it.
+
+Staling also pauses both readiness hooks (`!staled` added to
+`useFrameCapture`'s and `useReliabilityApi`'s `enabled`) — fixing a real
+bug where sampling and polling `/api/v1/reliable` kept running the entire
+time the preview sat frozen, burning battery and network for no reason.
+That introduced a trap worth calling out: `useReliabilityApi` explicitly
+resets `isReliable` to `false` whenever it's disabled (correct when the
+camera genuinely moves off-text, wrong here). So `isReadyToSend` isn't
+`isFocused && isTextReliable` anymore — it's `staled || (isFocused &&
+isTextReliable)`, and `CaptureStatusHint` gets `staled || isFocused` /
+`staled || isTextReliable` rather than the raw hook outputs. A frame good
+enough to stale stays *displayed* as ready — Send visible, "Looks good"
+pill — even though the hooks feeding it are now paused (and, in
+`useReliabilityApi`'s case, have reset their own internal state).
+
+**What Send actually transmits** isn't a fresh capture either, for the same
+reason: `handleSend` used to call `captureNow()` at click-time, reading
+straight off the still-live `<video>` element. Since staling pauses the
+checking loop (nothing left to warn the reader the camera has drifted), a
+hand-shake during the staled window meant Send could silently ship a
+blurrier, never-actually-verified frame — a real bug hit in practice.
+Fixed by staging the frame once, the moment staling kicks in, into a ref
+(`stagedFrameRef`), and having Send transmit *that*: an effect prefers
+`useReliabilityApi`'s `lastCheckedFrame` (the literal bytes the backend
+already confirmed reliable, now exposed by the hook alongside
+`isReliable`) over a fresh `captureNow()`, so what's sent is exactly what
+was verified, not an approximation captured a moment later. The staging
+effect deliberately does *not* list `staled` itself as a dependency —
+doing so would make it re-run the instant Recapture clears the flag
+(`isReadyToSend` can still read true for a beat afterward) and immediately
+re-stale, undoing the tap; a `staledRef` mirror lets it check "already
+staled" without reacting to that flag's own transitions.
 
 `CaptureToggleButton` and `ExitButton` both call the same `toggleCapture`
 handler and always perform the same action while capturing: fully end the

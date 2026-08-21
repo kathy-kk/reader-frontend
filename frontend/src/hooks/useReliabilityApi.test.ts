@@ -62,9 +62,12 @@ describe('useReliabilityApi', () => {
 
     await waitFor(() => expect(result.current.isReliable).toBe(true));
     expect(result.current.checking).toBe(false);
+    // The exact bytes that were just POSTed and confirmed reliable — App.tsx
+    // stages this for Send rather than re-capturing live.
+    expect(result.current.lastCheckedFrame).toBe('ZmFrZS1pbWFnZQ==');
   });
 
-  it('reports not reliable when the backend says so', async () => {
+  it('reports not reliable when the backend says so, and does not expose that frame as lastCheckedFrame', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ reliable: false, confidence: 40, wordCount: 5 }),
@@ -75,6 +78,7 @@ describe('useReliabilityApi', () => {
     );
 
     await waitFor(() => expect(result.current.isReliable).toBe(false));
+    expect(result.current.lastCheckedFrame).toBeNull();
   });
 
   it('reports not reliable (rather than throwing) when the request fails', async () => {
@@ -118,8 +122,10 @@ describe('useReliabilityApi', () => {
     );
 
     await waitFor(() => expect(result.current.isReliable).toBe(true));
+    expect(result.current.lastCheckedFrame).toBe('ZmFrZS1pbWFnZQ==');
 
     rerender({ enabled: false });
     expect(result.current.isReliable).toBe(false);
+    expect(result.current.lastCheckedFrame).toBeNull();
   });
 });

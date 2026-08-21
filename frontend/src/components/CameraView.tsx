@@ -4,7 +4,13 @@ interface CameraViewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   isFocused: boolean;
   active: boolean;
-  /** Stop updating the canvas from the live feed — leaves the last drawn frame on screen. */
+  /**
+   * Stop updating the canvas from the live feed — leaves the last drawn
+   * frame on screen, greyed out (`.camera-canvas--frozen`) as a visual cue
+   * that nothing is currently being captured/checked. True whenever
+   * capture is actually paused: a request in flight, the preview staled,
+   * or the result audio playing.
+   */
   frozen: boolean;
 }
 
@@ -13,7 +19,7 @@ interface CameraViewProps {
  * so a focus guide can be drawn directly on top of the frame using the same
  * 2D context. While `frozen`, the draw loop keeps running (so it resumes
  * smoothly) but stops copying new video frames in, which visually "stales"
- * the preview on whatever was captured — used while a request is in flight.
+ * the preview (dimmed + greyscale) on whatever was last captured.
  */
 export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
