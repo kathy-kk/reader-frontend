@@ -5,21 +5,27 @@ import { ResultPanel } from './ResultPanel';
 describe('ResultPanel', () => {
   const result = { text: 'Hello world', audioUrl: 'https://example.com/audio.mp3' };
 
-  it('notifies the parent when audio starts and stops playing', () => {
-    const onAudioPlayingChange = vi.fn();
-    render(<ResultPanel result={result} error={null} onAudioPlayingChange={onAudioPlayingChange} />);
+  it('notifies the parent once audio finishes playing (ended)', () => {
+    const onAudioEnded = vi.fn();
+    render(<ResultPanel result={result} error={null} onAudioEnded={onAudioEnded} />);
+
+    const audio = document.querySelector('audio')!;
+
+    fireEvent.ended(audio);
+    expect(onAudioEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not notify the parent on play/pause — only ended counts as "done reviewing"', () => {
+    const onAudioEnded = vi.fn();
+    render(<ResultPanel result={result} error={null} onAudioEnded={onAudioEnded} />);
 
     const audio = document.querySelector('audio')!;
 
     fireEvent.play(audio);
-    expect(onAudioPlayingChange).toHaveBeenLastCalledWith(true);
-
     fireEvent.pause(audio);
-    expect(onAudioPlayingChange).toHaveBeenLastCalledWith(false);
-
     fireEvent.play(audio);
-    fireEvent.ended(audio);
-    expect(onAudioPlayingChange).toHaveBeenLastCalledWith(false);
+
+    expect(onAudioEnded).not.toHaveBeenCalled();
   });
 
   it('does not render an <audio> element when there is no audioUrl', () => {

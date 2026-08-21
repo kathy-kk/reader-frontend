@@ -20,7 +20,6 @@ export default function App() {
   const { lastResult, lastError, sendFrame, reset } = useReadingApi(EXTRACT_API_URL);
   const [capturing, setCapturing] = useState(false);
   const [awaitingResult, setAwaitingResult] = useState(false);
-  const [playingAudio, setPlayingAudio] = useState(false);
   // Sticks once a frame becomes ready to send (see the effect below) so the
   // preview holds still for review instead of continuing to live-update.
   // Cleared by Recapture, by sending, or by ending the session — never by
@@ -43,7 +42,19 @@ export default function App() {
 
   const ready = cameraStatus === 'ready';
 
-  // Also paused while the previous result's audio is playing, or once the
+  // Derived straight from lastResult — not tracked as separate state.
+  // Previously App.tsx tracked a `playingAudio` boolean fed by the
+  // <audio>'s play/pause/ended events, which was flaky: gating on "is it
+  // literally playing right now" meant capture/button state could bounce
+  // on pause events that fire for buffering or seeking, not just an
+  // intentional stop. This is stable instead — true from the moment a
+  // result with audio arrives until it's cleared (only on `ended`, see
+  // handleAudioEnded below), regardless of whether playback is paused at
+  // any given instant. Text-only results (no audioUrl) never set this, so
+  // they don't disable capture at all — there's nothing to wait out.
+  const hasAudioResult = Boolean(lastResult?.audioUrl);
+
+  // Also paused while an audio result hasn't finished playing, or once the
   // preview has staled — nothing left to capture/check once a frame is
   // already locked in for review, and it saves the network/CPU cost of
   // sampling and polling for no reason (this used to keep running behind
@@ -51,7 +62,7 @@ export default function App() {
   // hit every ~2s even though nothing on screen was changing).
   const { isFocused, lastSharpness, captureNow } = useFrameCapture({
     videoRef,
-    enabled: capturing && ready && !awaitingResult && !playingAudio && !staled,
+    enabled: capturing && ready && !awaitingResult && !hasAudioResult && !staled,
     focusThreshold: DEFAULT_FOCUS_THRESHOLD,
   });
 
@@ -62,7 +73,7 @@ export default function App() {
   const { isReliable: isTextReliable, checking: checkingText, lastCheckedFrame } = useReliabilityApi({
     videoRef,
     baseApiUrl: EXTRACT_API_URL,
-    enabled: capturing && ready && !awaitingResult && !playingAudio && !staled && isFocused,
+    enabled: capturing && ready && !awaitingResult && !hasAudioResult && !staled && isFocused,
   });
 
   // Once staled, both hooks above are paused — and useReliabilityApi
@@ -113,7 +124,6 @@ export default function App() {
       stop();
       setCapturing(false);
       setAwaitingResult(false);
-      setPlayingAudio(false);
       setStaled(false);
       stagedFrameRef.current = null;
       reset();
@@ -150,27 +160,34 @@ export default function App() {
     setStaled(false);
   };
 
+  // Audio finished playing through — the one unambiguous "done reviewing"
+  // signal (see hasAudioResult's comment above for why not pause/play).
+  // Clearing the result also clears hasAudioResult, which is what actually
+  // resumes capture and un-blanks the camera for the next page.
+  const handleAudioEnded = () => reset();
+
   return (
     <div className="app">
       {/* Hidden — only used as the pixel source for the preview canvas and frame capture. */}
       <video ref={videoRef} className="camera-source" playsInline muted autoPlay />
       {/* Frozen (and greyed, via CameraView) whenever capture/checking is
-          paused: a request in flight, the preview staled, or the result
-          audio playing — not just "in flight", so the visual always
-          matches whether anything is actually being sampled right now.
-          isFocused/isTextReliable are passed the same sticky-while-staled
-          way as CaptureStatusHint below, so the guide box color and the
-          pill text can never disagree. While audio is playing specifically,
-          `blank` goes further than `frozen`'s dim/grey — the canvas clears
-          outright, since there's nothing meaningful left to show. */}
+          paused: a request in flight, the preview staled, or an audio
+          result hasn't finished playing — not just "in flight", so the
+          visual always matches whether anything is actually being sampled
+          right now. isFocused/isTextReliable are passed the same
+          sticky-while-staled way as CaptureStatusHint below, so the guide
+          box color and the pill text can never disagree. While an audio
+          result is unfinished specifically, `blank` goes further than
+          `frozen`'s dim/grey — the canvas clears outright, since there's
+          nothing meaningful left to show. */}
       <CameraView
         videoRef={videoRef}
         isFocused={staled || isFocused}
         isTextReliable={staled || isTextReliable}
         checkingText={checkingText}
         active={capturing}
-        frozen={awaitingResult || staled || playingAudio}
-        blank={playingAudio}
+        frozen={awaitingResult || staled || hasAudioResult}
+        blank={hasAudioResult}
       />
       <CaptureStatusHint
         phase={phase}
@@ -179,20 +196,20 @@ export default function App() {
         focusThreshold={DEFAULT_FOCUS_THRESHOLD}
         isTextReliable={staled || isTextReliable}
         checkingText={checkingText}
-        playingAudio={playingAudio}
+        hasAudioResult={hasAudioResult}
       />
       <ExitButton phase={phase} onExit={toggleCapture} />
 
       <div className="controls">
         <CaptureToggleButton capturing={capturing} onToggle={toggleCapture} />
-        <SendButton phase={phase} ready={isReadyToSend} playingAudio={playingAudio} onSend={handleSend} />
-        <RecaptureButton visible={staled} onRecapture={handleRecapture} />
+        <SendButton phase={phase} ready={isReadyToSend} hasAudioResult={hasAudioResult} onSend={handleSend} />
+        <RecaptureButton visible={isReadyToSend} onRecapture={handleRecapture} />
       </div>
 
       {cameraError && <p className="banner-error">Camera error: {cameraError}</p>}
       {!EXTRACT_API_URL && <p className="banner-error">Set VITE_EXTRACT_API_URL in .env.local to your extract API URL.</p>}
 
-      <ResultPanel result={lastResult} error={lastError} onAudioPlayingChange={setPlayingAudio} />
+      <ResultPanel result={lastResult} error={lastError} onAudioEnded={handleAudioEnded} />
     </div>
   );
 }

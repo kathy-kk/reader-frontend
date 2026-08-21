@@ -237,7 +237,7 @@ describe('App', () => {
     expect(JSON.parse(options.body)).toEqual({ image: 'U0hBUlBfRlJBTUU=' });
   });
 
-  it('disables frame capture and reliability checking while the result audio is playing', async () => {
+  it('disables frame capture/reliability checking and blanks the canvas as soon as an audio result arrives — no play event needed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ text: 'Once upon a time...', audioUrl: 'https://example-bucket.s3.amazonaws.com/audio/a.mp3' }),
@@ -247,14 +247,9 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
     await waitFor(() => screen.getByRole('button', { name: 'Send' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => screen.getByText('Once upon a time...'));
-
-    const audioEl = container.querySelector('audio');
-    expect(audioEl).not.toBeNull();
 
     // Pre-fill the canvas with a non-transparent pixel to prove `blank`
-    // actually clears it on play, rather than the test just seeing an
+    // actually clears it, rather than the test just seeing an
     // untouched (already-transparent) canvas.
     const canvas = container.querySelector('canvas')!;
     const ctx = canvas.getContext('2d')!;
@@ -264,8 +259,14 @@ describe('App', () => {
     ctx.fillRect(0, 0, 10, 10);
     expect(ctx.getImageData(0, 0, 1, 1).data[3]).toBe(255); // opaque before
 
-    fireEvent.play(audioEl!);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => screen.getByText('Once upon a time...'));
 
+    const audioEl = container.querySelector('audio');
+    expect(audioEl).not.toBeNull();
+
+    // hasAudioResult is derived straight from lastResult — disabled the
+    // instant the result (with audio) arrives, no `play` event required.
     await waitFor(() => {
       const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
       expect(lastCaptureCall.enabled).toBe(false);
@@ -275,20 +276,51 @@ describe('App', () => {
     // The preview greys out (CameraView's `frozen` prop) any time capture
     // is actually paused, not just while a request is in flight or staled.
     expect(canvas).toHaveClass('camera-canvas--frozen');
-    // While audio is playing specifically, it goes further and blanks
-    // outright (CameraView's `blank` prop), not just dims/greys.
+    // Goes further and blanks outright (CameraView's `blank` prop), not just dims/greys.
     expect(ctx.getImageData(0, 0, 1, 1).data[3]).toBe(0);
     // Top panel says so too, rather than showing a stale/misleading
     // readiness hint (the mocks report isFocused/isTextReliable true).
-    expect(screen.getByText('Playing audio — capture paused')).toBeInTheDocument();
+    expect(screen.getByText('Capture paused — reviewing result')).toBeInTheDocument();
 
+    // Pausing (buffering, seeking, an intentional stop — any of it)
+    // deliberately does NOT re-enable anything — only `ended` does. This
+    // is the whole point of the redesign: no more bouncing on play/pause.
     fireEvent.pause(audioEl!);
+    fireEvent.play(audioEl!);
+    fireEvent.pause(audioEl!);
+
+    const lastCaptureCallAfterPause = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+    expect(lastCaptureCallAfterPause.enabled).toBe(false);
+    expect(canvas).toHaveClass('camera-canvas--frozen');
+    expect(screen.getByText('Once upon a time...')).toBeInTheDocument();
+
+    fireEvent.ended(audioEl!);
 
     await waitFor(() => {
       const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
       expect(lastCaptureCall.enabled).toBe(true);
     });
     expect(container.querySelector('canvas')).not.toHaveClass('camera-canvas--frozen');
-    expect(screen.queryByText('Playing audio — capture paused')).not.toBeInTheDocument();
+    expect(screen.queryByText('Capture paused — reviewing result')).not.toBeInTheDocument();
+    // ended clears the result too (via reset()), same as Exit does.
+    expect(screen.queryByText('Once upon a time...')).not.toBeInTheDocument();
+  });
+
+  it('does not disable capture for a text-only result (no audioUrl) — there is nothing to wait out', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: 'Once upon a time...', audioUrl: null }),
+    }));
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
+    await waitFor(() => screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => screen.getByText('Once upon a time...'));
+
+    const lastCaptureCall = vi.mocked(useFrameCapture).mock.calls.at(-1)![0];
+    expect(lastCaptureCall.enabled).toBe(true);
+    expect(screen.queryByText('Capture paused — reviewing result')).not.toBeInTheDocument();
   });
 });

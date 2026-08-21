@@ -4,11 +4,18 @@ import type { ReadingResult } from '../hooks/useReadingApi';
 interface ResultPanelProps {
   result: ReadingResult | null;
   error: string | null;
-  /** Fires on the <audio> element's play/pause/ended events, so the parent can e.g. hide Send while it's playing. */
-  onAudioPlayingChange?: (playing: boolean) => void;
+  /**
+   * Fires once the <audio> element finishes playing through to the end.
+   * Deliberately *not* play/pause — App.tsx used to track those too, but
+   * gating capture on "is it literally playing right now" was flaky (pause
+   * fires for buffering/seeking, not just an intentional stop) and kept
+   * capture/button state bouncing. `ended` is the one unambiguous signal
+   * that reviewing this result is actually done.
+   */
+  onAudioEnded?: () => void;
 }
 
-export function ResultPanel({ result, error, onAudioPlayingChange }: ResultPanelProps) {
+export function ResultPanel({ result, error, onAudioEnded }: ResultPanelProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -36,9 +43,7 @@ export function ResultPanel({ result, error, onAudioPlayingChange }: ResultPanel
               ref={audioRef}
               controls
               className="result-audio"
-              onPlay={() => onAudioPlayingChange?.(true)}
-              onPause={() => onAudioPlayingChange?.(false)}
-              onEnded={() => onAudioPlayingChange?.(false)}
+              onEnded={() => onAudioEnded?.()}
             />
           )}
           <p className="result-text">{result.text || 'No text detected in this frame.'}</p>

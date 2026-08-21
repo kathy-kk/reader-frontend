@@ -14,16 +14,16 @@ interface CameraViewProps {
    * frame on screen, greyed out (`.camera-canvas--frozen`) as a visual cue
    * that nothing is currently being captured/checked. True whenever
    * capture is actually paused: a request in flight, the preview staled,
-   * or the result audio playing.
+   * or an audio result hasn't finished playing yet.
    */
   frozen: boolean;
   /**
    * Clear the canvas outright (blank, same as idle) rather than leaving a
-   * dimmed freeze-frame — used while the result audio is playing, since
-   * there's nothing meaningful left to show and a blank screen reads more
-   * clearly as "capture is off" than a grey photo does. Implies `frozen`
-   * (App.tsx already includes `playingAudio` in what it passes as
-   * `frozen`); this just goes one step further for that specific case.
+   * dimmed freeze-frame — used while an audio result hasn't finished
+   * playing, since there's nothing meaningful left to show and a blank
+   * screen reads more clearly as "capture is off" than a grey photo does.
+   * Implies `frozen` (App.tsx already includes `hasAudioResult` in what it
+   * passes as `frozen`); this just goes one step further for that case.
    */
   blank: boolean;
 }

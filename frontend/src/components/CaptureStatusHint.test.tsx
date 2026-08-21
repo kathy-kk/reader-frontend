@@ -7,7 +7,7 @@ const baseProps = {
   focusThreshold: 50,
   isTextReliable: false,
   checkingText: false,
-  playingAudio: false,
+  hasAudioResult: false,
 };
 
 describe('CaptureStatusHint', () => {
@@ -47,18 +47,18 @@ describe('CaptureStatusHint', () => {
     expect(screen.getByText('Looks good — tap Send (62/50)')).toBeInTheDocument();
   });
 
-  it('shows a "capture paused" hint while the result audio is playing, taking priority over the readiness states', () => {
+  it('shows a "capture paused" hint while an audio result hasn\'t finished, taking priority over the readiness states', () => {
     // isFocused/isTextReliable both read "ready" here (App.tsx keeps them
-    // sticky while playingAudio too), but nothing is actually being
+    // sticky while hasAudioResult too), but nothing is actually being
     // sampled — the hint should say so, not show "Looks good".
-    render(<CaptureStatusHint {...baseProps} phase="watching" isFocused={true} sharpness={62} checkingText={false} isTextReliable={true} playingAudio={true} />);
+    render(<CaptureStatusHint {...baseProps} phase="watching" isFocused={true} sharpness={62} checkingText={false} isTextReliable={true} hasAudioResult={true} />);
 
-    expect(screen.getByText('Playing audio — capture paused')).toBeInTheDocument();
+    expect(screen.getByText('Capture paused — reviewing result')).toBeInTheDocument();
     expect(screen.queryByText(/Looks good/)).not.toBeInTheDocument();
   });
 
-  it('still shows the spinner while processing even if playingAudio is somehow also true', () => {
-    render(<CaptureStatusHint {...baseProps} phase="processing" isFocused={true} playingAudio={true} />);
+  it('still shows the spinner while processing even if hasAudioResult is somehow also true', () => {
+    render(<CaptureStatusHint {...baseProps} phase="processing" isFocused={true} hasAudioResult={true} />);
 
     expect(screen.getByText('Reading…')).toBeInTheDocument();
   });
