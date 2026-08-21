@@ -17,6 +17,7 @@ vi.mock('./hooks/useCamera', () => ({
 }));
 
 vi.mock('./hooks/useFrameCapture', () => ({
+  DEFAULT_FOCUS_THRESHOLD: 50,
   useFrameCapture: () => ({
     isFocused: true,
     lastSharpness: 200,

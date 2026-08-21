@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useCamera } from './hooks/useCamera';
 import { useReadingApi } from './hooks/useReadingApi';
-import { useFrameCapture } from './hooks/useFrameCapture';
+import { useFrameCapture, DEFAULT_FOCUS_THRESHOLD } from './hooks/useFrameCapture';
 import { CameraView } from './components/CameraView';
 import { CaptureStatusHint } from './components/CaptureStatusHint';
 import { CaptureToggleButton } from './components/CaptureToggleButton';
@@ -25,6 +25,7 @@ export default function App() {
   const { isFocused, lastSharpness, captureNow } = useFrameCapture({
     videoRef,
     enabled: capturing && ready && !awaitingResult,
+    focusThreshold: DEFAULT_FOCUS_THRESHOLD,
   });
 
   const phase = deriveCapturePhase({ capturing, ready, awaitingResult });
@@ -66,7 +67,7 @@ export default function App() {
       {/* Hidden — only used as the pixel source for the preview canvas and frame capture. */}
       <video ref={videoRef} className="camera-source" playsInline muted autoPlay />
       <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult} />
-      <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} />
+      <CaptureStatusHint phase={phase} isFocused={isFocused} sharpness={lastSharpness} focusThreshold={DEFAULT_FOCUS_THRESHOLD} />
       <ExitButton phase={phase} onExit={toggleCapture} />
 
       <div className="controls">

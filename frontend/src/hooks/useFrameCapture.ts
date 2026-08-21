@@ -2,6 +2,11 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { captureDownscaledFrame, frameToJpegBase64 } from '../lib/captureFrame';
 import { laplacianVariance } from '../lib/sharpness';
 
+// Exported (not just a default param) so App.tsx can pass the same value to
+// CaptureStatusHint — the hint shows "score/threshold" so the reader knows
+// what number actually triggers "in focus", not just their current score.
+export const DEFAULT_FOCUS_THRESHOLD = 50;
+
 interface UseFrameCaptureOptions {
   videoRef: RefObject<HTMLVideoElement | null>;
   enabled: boolean;
@@ -32,7 +37,7 @@ export function useFrameCapture({
   enabled,
   intervalMs = 500,
   maxWidth = 1200,
-  focusThreshold = 50,
+  focusThreshold = DEFAULT_FOCUS_THRESHOLD,
 }: UseFrameCaptureOptions) {
   const [lastSharpness, setLastSharpness] = useState<number | null>(null);
   const [isFocused, setIsFocused] = useState(false);

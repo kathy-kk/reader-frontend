@@ -3,8 +3,10 @@ export type CapturePhase = 'idle' | 'watching' | 'processing';
 interface CaptureStatusHintProps {
   phase: CapturePhase;
   isFocused: boolean;
-  /** Live Laplacian-variance sharpness score — shown so the threshold can be calibrated against real captures instead of guessed. */
+  /** Live Laplacian-variance sharpness score. */
   sharpness: number | null;
+  /** Score needed to count as "in focus" — shown alongside the live score so the reader knows the actual trigger point, not just their current number. */
+  focusThreshold: number;
 }
 
 /**
@@ -13,7 +15,7 @@ interface CaptureStatusHintProps {
  * watching, or a spinner once the Send button has been pressed and we're
  * waiting on the backend.
  */
-export function CaptureStatusHint({ phase, isFocused, sharpness }: CaptureStatusHintProps) {
+export function CaptureStatusHint({ phase, isFocused, sharpness, focusThreshold }: CaptureStatusHintProps) {
   if (phase === 'idle') return null;
 
   if (phase === 'processing') {
@@ -25,7 +27,9 @@ export function CaptureStatusHint({ phase, isFocused, sharpness }: CaptureStatus
     );
   }
 
-  const sharpnessLabel = sharpness === null ? '' : ` (${Math.round(sharpness)})`;
+  // "score/threshold" rather than just the score — makes it explicit what
+  // number actually counts as "in focus", not just where things stand now.
+  const sharpnessLabel = sharpness === null ? '' : ` (${Math.round(sharpness)}/${focusThreshold})`;
 
   return (
     <div className={`status-hint ${isFocused ? 'status-hint--focused' : 'status-hint--blurry'}`}>
