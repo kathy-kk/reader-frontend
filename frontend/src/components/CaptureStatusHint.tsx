@@ -1,3 +1,5 @@
+import { deriveReadinessState } from '../lib/readinessState';
+
 export type CapturePhase = 'idle' | 'watching' | 'processing';
 
 interface CaptureStatusHintProps {
@@ -45,7 +47,9 @@ export function CaptureStatusHint({
   // number actually counts as "in focus", not just where things stand now.
   const sharpnessLabel = sharpness === null ? '' : ` (${Math.round(sharpness)}/${focusThreshold})`;
 
-  if (!isFocused) {
+  const readiness = deriveReadinessState({ isFocused, isTextReliable, checkingText });
+
+  if (readiness === 'blurry') {
     return (
       <div className="status-hint status-hint--blurry">
         <span className="status-hint-dot" />
@@ -54,7 +58,7 @@ export function CaptureStatusHint({
     );
   }
 
-  if (checkingText) {
+  if (readiness === 'checking') {
     return (
       <div className="status-hint status-hint--checking">
         <span className="status-hint-spinner" />
@@ -63,7 +67,7 @@ export function CaptureStatusHint({
     );
   }
 
-  if (!isTextReliable) {
+  if (readiness === 'unreliable') {
     return (
       <div className="status-hint status-hint--blurry">
         <span className="status-hint-dot" />

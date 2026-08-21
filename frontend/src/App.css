@@ -43,6 +43,13 @@
   white-space: nowrap;
 }
 
+/*
+ * The `color` value in each .status-hint--* rule below is the source of
+ * truth for that readiness state's color — CameraView's canvas guide box
+ * (src/lib/readinessState.ts's READINESS_GUIDE_COLOR) uses these exact hex
+ * values for its stroke, not the border/background rgb. Change a `color`
+ * here, update READINESS_GUIDE_COLOR to match.
+ */
 .status-hint--focused {
   background: rgba(80, 220, 140, 0.18);
   border: 1px solid rgba(80, 220, 140, 0.5);

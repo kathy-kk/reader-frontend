@@ -1,8 +1,13 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { deriveReadinessState, READINESS_GUIDE_COLOR } from '../lib/readinessState';
 
 interface CameraViewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   isFocused: boolean;
+  /** Second, more expensive readiness check (backend OCR-confidence) — only meaningful once isFocused is true. Same signal CaptureStatusHint's pill uses, so the guide box color always matches the pill. */
+  isTextReliable: boolean;
+  /** True while a reliability check request is actually in flight. */
+  checkingText: boolean;
   active: boolean;
   /**
    * Stop updating the canvas from the live feed — leaves the last drawn
@@ -21,7 +26,7 @@ interface CameraViewProps {
  * smoothly) but stops copying new video frames in, which visually "stales"
  * the preview (dimmed + greyscale) on whatever was last captured.
  */
-export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewProps) {
+export function CameraView({ videoRef, isFocused, isTextReliable, checkingText, active, frozen }: CameraViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number>(0);
 
@@ -60,8 +65,13 @@ export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewPr
       ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
 
       // Focus guide box — the floating CaptureStatusHint carries the text.
-      const guideColor = isFocused ? 'rgba(80, 220, 140, 0.9)' : 'rgba(240, 200, 80, 0.9)';
-      ctx.strokeStyle = guideColor;
+      // READINESS_GUIDE_COLOR's values are literally the pill's text color
+      // (App.css's `.status-hint--*` `color`), not a separately-chosen
+      // shade, so the box and the pill are always the exact same color, not
+      // just "close" (e.g. the pill's translucent border rgb looks similar
+      // but isn't identical to its text color).
+      const readiness = deriveReadinessState({ isFocused, isTextReliable, checkingText });
+      ctx.strokeStyle = READINESS_GUIDE_COLOR[readiness];
       ctx.lineWidth = 3;
       const margin = Math.min(canvas.width, canvas.height) * 0.08;
       ctx.strokeRect(margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
@@ -69,7 +79,7 @@ export function CameraView({ videoRef, isFocused, active, frozen }: CameraViewPr
 
     rafRef.current = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [videoRef, isFocused, active, frozen]);
+  }, [videoRef, isFocused, isTextReliable, checkingText, active, frozen]);
 
   // Going back to idle (session ended) should look like idle, not a
   // freeze-frame of whatever was last on screen — clear the canvas so the

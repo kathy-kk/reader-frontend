@@ -8,7 +8,7 @@ function Wrapper({ active }: { active: boolean }) {
   return (
     <>
       <video ref={videoRef} />
-      <CameraView videoRef={videoRef} isFocused={false} active={active} frozen={false} />
+      <CameraView videoRef={videoRef} isFocused={false} isTextReliable={false} checkingText={false} active={active} frozen={false} />
     </>
   );
 }

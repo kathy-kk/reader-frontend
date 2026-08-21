@@ -157,8 +157,18 @@ export default function App() {
       {/* Frozen (and greyed, via CameraView) whenever capture/checking is
           paused: a request in flight, the preview staled, or the result
           audio playing — not just "in flight", so the visual always
-          matches whether anything is actually being sampled right now. */}
-      <CameraView videoRef={videoRef} isFocused={isFocused} active={capturing} frozen={awaitingResult || staled || playingAudio} />
+          matches whether anything is actually being sampled right now.
+          isFocused/isTextReliable are passed the same sticky-while-staled
+          way as CaptureStatusHint below, so the guide box color and the
+          pill text can never disagree. */}
+      <CameraView
+        videoRef={videoRef}
+        isFocused={staled || isFocused}
+        isTextReliable={staled || isTextReliable}
+        checkingText={checkingText}
+        active={capturing}
+        frozen={awaitingResult || staled || playingAudio}
+      />
       <CaptureStatusHint
         phase={phase}
         isFocused={staled || isFocused}
